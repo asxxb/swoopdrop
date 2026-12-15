@@ -56,51 +56,53 @@ struct OverlayRootView: View {
         let center = CGPoint(x: tip.x + Theme.Buddy.tipToCenter.width, y: tip.y + Theme.Buddy.tipToCenter.height)
         let onThisScreen = CGRect(origin: .zero, size: size).insetBy(dx: -60, dy: -60).contains(tip)
         ZStack(alignment: .topLeading) {
-            Color.clear
-            if !model.ink.isEmpty { InkLayer(inks: model.ink, origin: origin, time: t) }
-            if !pose.trail.isEmpty && !Theme.Motion.reduce {
-                Canvas { ctx, _ in
-                    for d in pose.trail {
-                        let p = local(d.point)
-                        ctx.fill(Path(ellipseIn: CGRect(x: p.x - d.size / 2, y: p.y - d.size / 2, width: d.size, height: d.size)),
-                                 with: .color(Theme.Palette.canopy.opacity(d.alpha)))
+            if model.hasVisibleContent {
+                Color.clear
+                if !model.ink.isEmpty { InkLayer(inks: model.ink, origin: origin, time: t) }
+                if !pose.trail.isEmpty && !Theme.Motion.reduce {
+                    Canvas { ctx, _ in
+                        for d in pose.trail {
+                            let p = local(d.point)
+                            ctx.fill(Path(ellipseIn: CGRect(x: p.x - d.size / 2, y: p.y - d.size / 2, width: d.size, height: d.size)),
+                                     with: .color(Theme.Palette.canopy.opacity(d.alpha)))
+                        }
                     }
+                    .allowsHitTesting(false)
                 }
-                .allowsHitTesting(false)
-            }
-            if let r = model.ripple {
-                let k = max(0, (t - r.time) / 0.6)
-                Circle().stroke(Theme.Palette.canopy, lineWidth: 2)
-                    .frame(width: 26, height: 26)
-                    .scaleEffect(0.4 + 1.2 * k)
-                    .opacity(max(0, 0.7 * (1 - k)))
-                    .position(local(r.point))
-                    .allowsHitTesting(false)
-            }
-            if model.visible && onThisScreen {
-                BuddyView(state: model.state, micLevel: model.micLevel, time: t,
-                          burst: model.burstStart.map { t - $0 })
-                    .scaleEffect(pose.scale, anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
-                    .rotationEffect(.degrees(pose.tilt), anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
-                    .position(x: tip.x - 3 + 14 + pose.shake, y: tip.y - 3 + 14)
-                    .allowsHitTesting(false)
-                if let b = model.bubble {
-                    let flip = center.x + 24 + 240 > size.width
-                    let w: CGFloat = 264, h: CGFloat = 140
-                    // Tail tip sits 16 pt from the body centre (bubble edge 24 pt).
-                    let x = flip ? center.x - 16 - w / 2 : center.x + 16 + w / 2
-                    SpeechBubble(bubble: b, time: t, tailOnLeft: !flip)
-                        .frame(width: w, height: h, alignment: flip ? .trailing : .leading)
-                        .position(x: x, y: center.y)
+                if let r = model.ripple {
+                    let k = max(0, (t - r.time) / 0.6)
+                    Circle().stroke(Theme.Palette.canopy, lineWidth: 2)
+                        .frame(width: 26, height: 26)
+                        .scaleEffect(0.4 + 1.2 * k)
+                        .opacity(max(0, 0.7 * (1 - k)))
+                        .position(local(r.point))
                         .allowsHitTesting(false)
                 }
-                // Pill: centred on the body centre, its centre 22 pt + half height below it.
-                PillContent(model: model, time: t)
-                    .background(GeometryReader { g in
-                        Color.clear.preference(key: PillFrameKey.self, value: g.frame(in: .named("overlay")))
-                    })
-                    .frame(width: 600, height: 60)
-                    .position(x: center.x, y: center.y + Theme.Buddy.pillGap + 15)
+                if model.visible && onThisScreen {
+                    BuddyView(state: model.state, micLevel: model.micLevel, time: t,
+                              burst: model.burstStart.map { t - $0 })
+                        .scaleEffect(pose.scale, anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
+                        .rotationEffect(.degrees(pose.tilt), anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
+                        .position(x: tip.x - 3 + 14 + pose.shake, y: tip.y - 3 + 14)
+                        .allowsHitTesting(false)
+                    if let b = model.bubble {
+                        let flip = center.x + 24 + 240 > size.width
+                        let w: CGFloat = 264, h: CGFloat = 140
+                        // Tail tip sits 16 pt from the body centre (bubble edge 24 pt).
+                        let x = flip ? center.x - 16 - w / 2 : center.x + 16 + w / 2
+                        SpeechBubble(bubble: b, time: t, tailOnLeft: !flip)
+                            .frame(width: w, height: h, alignment: flip ? .trailing : .leading)
+                            .position(x: x, y: center.y)
+                            .allowsHitTesting(false)
+                    }
+                    // Pill: centred on the body centre, its centre 22 pt + half height below it.
+                    PillContent(model: model, time: t)
+                        .background(GeometryReader { g in
+                            Color.clear.preference(key: PillFrameKey.self, value: g.frame(in: .named("overlay")))
+                        })
+                        .frame(width: 600, height: 60)
+                        .position(x: center.x, y: center.y + Theme.Buddy.pillGap + 15)
+                }
             }
         }
         .coordinateSpace(name: "overlay")
@@ -214,6 +216,7 @@ public final class OverlayController {
     var stepping = false
 
     public var isTimerRunning: Bool { timer != nil }
+    var shouldShowPanels: Bool { shown && model.hasVisibleContent }
 
     public init(model: BuddyModel = BuddyModel()) {
         self.model = model
@@ -240,13 +243,40 @@ public final class OverlayController {
     public func hide() {
         shown = false
         stopTimer()
-        panels.forEach { $0.orderOut(nil) }
+        for p in panels {
+            p.orderOut(nil)
+            if !p.ignoresMouseEvents { p.ignoresMouseEvents = true }
+            OwnWindows.set(p.windowNumber, ignoresMouseEvents: true)
+        }
+        model.pillRect = nil
         OwnWindows.setTakingClicks([])
         drawing.hide()
     }
 
+    func syncVisibility() {
+        let visible = shouldShowPanels
+        for p in panels {
+            if visible {
+                if !p.isVisible {
+                    p.orderFrontRegardless()
+                    OwnWindows.set(p.windowNumber, ignoresMouseEvents: p.ignoresMouseEvents)
+                }
+            } else {
+                if p.isVisible { p.orderOut(nil) }
+                if !p.ignoresMouseEvents { p.ignoresMouseEvents = true }
+                OwnWindows.set(p.windowNumber, ignoresMouseEvents: true)
+            }
+        }
+        if !visible {
+            model.pillRect = nil
+            OwnWindows.setTakingClicks([])
+        }
+    }
+
     func ensureTimerIfNeeded() {
         guard shown else { return }
+        syncVisibility()
+        drawing.syncVisibility()
         if model.isAnimating || drawing.isAnimating {
             guard timer == nil else { return }
             let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.step() }
@@ -264,6 +294,7 @@ public final class OverlayController {
 
     func setActiveForTesting(_ on: Bool) {
         shown = on
+        drawing.shown = on
         if on { ensureTimerIfNeeded() } else { stopTimer() }
     }
 
@@ -291,10 +322,10 @@ public final class OverlayController {
             let b = CGDisplayBounds(id)
             let host = NSHostingView(rootView: OverlayRootView(model: model, origin: b.origin, size: b.size))
             p.contentView = host
-            p.orderFrontRegardless()
             OwnWindows.set(p.windowNumber, ignoresMouseEvents: p.ignoresMouseEvents)
             return p
         }
+        syncVisibility()
     }
 
     func step() {
@@ -303,8 +334,9 @@ public final class OverlayController {
         let pointer = Displays.pointer
         model.advance(pointer: pointer)
         drawing.step(pointer: pointer, now: model.clockTime)
+        syncVisibility()
         // Clicks pass through except over a pill.
-        let pill = model.pillRect?.insetBy(dx: -2, dy: -2)
+        let pill = shouldShowPanels ? model.pillRect?.insetBy(dx: -2, dy: -2) : nil
         // The pill takes clicks once the pointer reaches it, so drive mode
         // treats it as a window on top even while the panel lets clicks through.
         OwnWindows.setTakingClicks(pill.map { [$0] } ?? [])

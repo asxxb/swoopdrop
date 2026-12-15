@@ -262,7 +262,9 @@ public final class DrawOverlayController {
     var elementFrames: [String: CGRect] = [:]
     var tracking = false
     let trackQueue = DispatchQueue(label: "swoopdrop.draw.track")
+    var shown = false
     var isAnimating: Bool { store.isAnimating || tracking }
+    var shouldShowPanels: Bool { shown && !store.items.isEmpty }
 
     /// Frames sent to the model include the drawings (default on).
     public private(set) var visibleToModel = true
@@ -283,11 +285,38 @@ public final class DrawOverlayController {
         NotificationCenter.default.post(name: Self.windowsChanged, object: nil)
     }
 
-    public func show() { rebuild() }
+    public func show() {
+        shown = true
+        rebuild()
+    }
 
     public func hide() {
-        panels.forEach { $0.orderOut(nil) }
+        shown = false
+        for p in panels {
+            p.orderOut(nil)
+            if !p.ignoresMouseEvents { p.ignoresMouseEvents = true }
+            OwnWindows.set(p.windowNumber, ignoresMouseEvents: true)
+        }
         OwnWindows.setTakingClicks([], source: "drawings")
+    }
+
+    func syncVisibility() {
+        let visible = shouldShowPanels
+        for p in panels {
+            if visible {
+                if !p.isVisible {
+                    p.orderFrontRegardless()
+                    OwnWindows.set(p.windowNumber, ignoresMouseEvents: p.ignoresMouseEvents)
+                }
+            } else {
+                if p.isVisible { p.orderOut(nil) }
+                if !p.ignoresMouseEvents { p.ignoresMouseEvents = true }
+                OwnWindows.set(p.windowNumber, ignoresMouseEvents: true)
+            }
+        }
+        if !visible {
+            OwnWindows.setTakingClicks([], source: "drawings")
+        }
     }
 
     func rebuild() {
@@ -303,10 +332,10 @@ public final class DrawOverlayController {
             p.sharingType = visibleToModel ? .readOnly : .none
             p.contentView = FirstClickHostingView(rootView: DrawLayerView(store: store, bounds: OverlayGeometry.frame(of: d),
                                                                           controller: self))
-            p.orderFrontRegardless()
             OwnWindows.set(p.windowNumber, ignoresMouseEvents: true)
             return p
         }
+        syncVisibility()
         publish()
     }
 
@@ -314,12 +343,17 @@ public final class DrawOverlayController {
         OverlayGeometry.display(for: p, in: displays).map(OverlayGeometry.frame(of:))
     }
 
-    /// One frame (main thread, 60 Hz).
+    /// One frame (main thread, 60 Hz when drawings are present).
     func step(pointer: CGPoint, now t: Double) {
         store.tick(t)
+        syncVisibility()
         let items = store.items
-        let hit = items.isEmpty ? nil : DrawHitTest.hit(pointer, items: items, cards: store.cardFrames, hover: store.hover,
-                                                        time: t, bounds: bounds(for:))
+        guard !items.isEmpty else {
+            if store.hover != nil { store.hover = nil }
+            return
+        }
+        let hit = DrawHitTest.hit(pointer, items: items, cards: store.cardFrames, hover: store.hover,
+                                  time: t, bounds: bounds(for:))
         let hover: String? = { if case .shape(let i)? = hit { return i }; if case .close(let i)? = hit { return i }; return nil }()
         if hover != store.hover { store.hover = hover }
         let interactive = hit != nil
@@ -463,10 +497,13 @@ struct DrawLayerView: View {
     weak var controller: DrawOverlayController?
 
     var body: some View {
-        DrawLayerContent(items: store.items.filter { touches($0) }, time: store.now, bounds: bounds, hover: store.hover,
-                         pointer: Displays.pointer,
-                         onDismiss: { [weak store] id in store?.dismiss(id: id) },
-                         onCardFrame: { [weak store] id, r in store?.cardFrames[id] = r })
+        let items = store.items.filter { touches($0) }
+        if !items.isEmpty {
+            DrawLayerContent(items: items, time: store.now, bounds: bounds, hover: store.hover,
+                             pointer: Displays.pointer,
+                             onDismiss: { [weak store] id in store?.dismiss(id: id) },
+                             onCardFrame: { [weak store] id, r in store?.cardFrames[id] = r })
+        }
     }
 
     func touches(_ it: DrawItem) -> Bool {

@@ -699,6 +699,39 @@ import Testing
         #expect(publishes == afterRequest)
     }
 
+    @MainActor @Test func overlayHidesEmptyPanelsAndKeepsOwnWindowsConsistent() throws {
+        let overlay = OverlayController()
+        overlay.setActiveForTesting(true)
+        defer { overlay.hide() }
+
+        #expect(overlay.shouldShowPanels)
+        #expect(!overlay.drawing.shouldShowPanels)
+
+        overlay.model.pillRect = CGRect(x: 100, y: 100, width: 80, height: 30)
+        overlay.step()
+        #expect(!OwnWindows.snapshot().takingClicks.isEmpty)
+
+        overlay.model.visible = false
+        #expect(!overlay.model.hasVisibleContent)
+        #expect(!overlay.shouldShowPanels)
+        #expect(OwnWindows.snapshot().takingClicks.isEmpty)
+
+        overlay.model.visible = true
+        #expect(overlay.shouldShowPanels)
+        overlay.model.pillRect = CGRect(x: 100, y: 100, width: 80, height: 30)
+        overlay.step()
+        #expect(!OwnWindows.snapshot().takingClicks.isEmpty)
+
+        let spec = DrawSpec(shape: .circle, nums: [100, 100, 20])
+        try overlay.drawing.store.add(DrawItem(id: "d1", spec: spec,
+                                               place: DrawPlacement(rect: CGRect(x: 80, y: 80, width: 40, height: 40),
+                                                                    anchor: CGPoint(x: 100, y: 100)),
+                                               start: BuddyModel.now))
+        #expect(overlay.drawing.shouldShowPanels)
+        overlay.drawing.store.clear(byUser: false)
+        #expect(!overlay.drawing.shouldShowPanels)
+    }
+
     @Test func keyboardLayoutResolvesNamedKeysToFixedCodes() {
         #expect(KeyboardLayout.shared.resolve("return") == 36)
         #expect(KeyboardLayout.shared.resolve("escape") == 53)

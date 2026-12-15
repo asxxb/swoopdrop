@@ -96,7 +96,11 @@ public final class BuddyModel: ObservableObject {
     @Published public var confirm: Confirm?
     @Published public var micLevel: Double = 0
     @Published public var ink: [Ink] = []
-    @Published public var visible = true
+    @Published public var visible = true {
+        didSet {
+            if visible != oldValue { onNeedStep?() }
+        }
+    }
     @Published public private(set) var burstStart: Double?
     @Published public private(set) var ripple: (point: CGPoint, time: Double)? {
         didSet {}
@@ -127,6 +131,11 @@ public final class BuddyModel: ObservableObject {
     var errorStart: Double?
     var stateReset: Double?
     var rawLevel: Double = 0
+
+    /// True when the overlay panel actually has something to draw on screen.
+    public var hasVisibleContent: Bool {
+        visible || !ink.isEmpty || !pose.trail.isEmpty || ripple != nil
+    }
 
     /// True while the companion has active motion, timed effects, or a live animated state.
     public var isAnimating: Bool { isAnimating(at: Self.now) }
