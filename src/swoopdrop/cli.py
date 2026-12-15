@@ -19,14 +19,6 @@ DEFAULT_PING_MODELS: dict[str, str] = {}
 
 
 # --------------------------------------------------------------------- helpers
-def _apply_key_envs(cfg: Config, pairs: list[str] | None) -> None:
-    for pair in pairs or []:
-        vendor, sep, env = pair.partition("=")
-        if not sep or not env:
-            raise SystemExit(f"--key-env expects VENDOR=ENV_NAME, got {pair!r}")
-        cfg.set_key_env(vendor.strip().lower(), env.strip())
-
-
 def _config_from_args(args) -> Config:
     overrides = {
         "provider": getattr(args, "provider", None),
@@ -47,7 +39,6 @@ def _config_from_args(args) -> Config:
         raise SystemExit(str(exc)) from None
     if getattr(args, "exclude_app", None):
         cfg.exclude_bundle_ids = list(cfg.exclude_bundle_ids) + list(args.exclude_app)
-    _apply_key_envs(cfg, getattr(args, "key_env", None))
     return cfg
 
 
@@ -909,12 +900,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     def common(sp):
         sp.add_argument("--config", help="TOML config path")
-        sp.add_argument(
-            "--key-env",
-            action="append",
-            metavar="VENDOR=ENV",
-            help="read VENDOR's key from env var ENV (e.g. anthropic=MY_CLAUDE_KEY)",
-        )
         sp.add_argument("--display", type=int, help="0 = display under cursor (default), N = Nth display")
         sp.add_argument(
             "--exclude-app", action="append", metavar="BUNDLE_ID", help="hide an app from capture (macOS only)"
