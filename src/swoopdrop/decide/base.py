@@ -1,13 +1,10 @@
 """Decider contract: bounded, typed judgments answered by a fast backend.
 
-Backends: OpenAI Decisions API (`openai:<model>`), structured output on any
-provider (`structured:<provider spec>`), TypeSafe Jev (`jev:...`), and the
-offline `local` heuristic decider in `decide/local.py`.
+Backend: the offline `local` heuristic decider in `decide/local.py` (also aliased
+as `heuristic`), or `none` to disable the decider.
 
 Adapter convention: each backend module exposes
-`create(spec_rest: str, config) -> Decider`, where `spec_rest` is the decider
-string after the first colon (for "structured:openrouter:x/y" it is
-"openrouter:x/y").
+`create(spec_rest: str, config) -> Decider`.
 """
 
 from __future__ import annotations
@@ -49,7 +46,7 @@ class Answer:
     score: float | None = None  # score (0 .. levels-1; may be fractional)
     latency_ms: float = 0.0
     backend: str = ""
-    confidence: float | None = None  # choice confidence when the backend reports it (Decisions API)
+    confidence: float | None = None  # optional choice confidence
 
 
 @runtime_checkable

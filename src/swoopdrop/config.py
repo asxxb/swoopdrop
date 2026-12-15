@@ -315,7 +315,7 @@ def load_config(path: str | Path | None = None, overrides: dict[str, Any] | None
 
 
 def split_spec(spec: str) -> tuple[str, str]:
-    """ "openrouter:google/gemini-2.5-flash" -> ("openrouter", "google/gemini-2.5-flash")."""
+    """ "openai-compatible:gpt-4o" -> ("openai-compatible", "gpt-4o")."""
     vendor, sep, rest = spec.partition(":")
     if not sep:
         return vendor.strip().lower(), ""

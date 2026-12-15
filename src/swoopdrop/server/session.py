@@ -65,8 +65,8 @@ def history_hint(history):
     """Earlier tasks of this session as one planner hint, fenced between
     markers and labelled untrusted like the memory: the results are a model's
     own summaries of what it saw on screen, and only tasks the user started
-    in the app are called the user's (a History replay, a Live-delegated, MCP
-    or model-made task is not). `history`: (request, result, from_user) rows."""
+    in the app are called the user's (a History replay or model-added task is not).
+    `history`: (request, result, from_user) rows."""
 
     def clean(v):
         v = str(v)
@@ -143,7 +143,7 @@ def failure_message(result) -> str:
     return text[:300]
 
 
-# Longest push to talk transcribed (24 kHz PCM16 in the buffer); also DeepSeek's cap.
+# Longest push to talk transcribed (24 kHz PCM16 in the buffer).
 MAX_TALK_S = 120
 
 
@@ -179,8 +179,7 @@ class Session:
         self.target_app = None
         # What the client's frames show: "screen" (the whole display, the
         # default) or "app" (Private mode: only target_app's windows, masked
-        # and cropped). The pointer lane needs "app": it never sees the whole
-        # display.
+        # and cropped).
         self.capture_mode = "screen"
         self.confirmations = getattr(cfg, "confirmations", True)
         # The client's OS from session.create (macos, windows, linux); None
@@ -351,7 +350,7 @@ class Session:
             w, h = im.size
         if self.frame_guard is not None and not self.frame_guard(payload):
             # Dropped before the ring, so no model ever sees it. A tripped
-            # guard ends Live and any task at once; a frame of a new size
+            # guard ends any active task at once; a frame of a new size
             # (the capture region changed) needs fresh window rects.
             g = self.frame_guard
             work = None
@@ -643,7 +642,7 @@ class Session:
     async def start(self, text, mode=None, provider=None, decider=None, key=None, user=False):
         """user=True only for tasks the user started in the app (typed, spoken,
         re-activated user task): their origin is "user" and the app may
-        remember them. Live delegation, MCP clients and model-added tasks are not."""
+        remember them. History replays and model-added tasks are not."""
         self.idle()
         if not text.strip():
             raise ValueError("empty task")
@@ -842,7 +841,7 @@ class Session:
 
     async def insert_answer(self, text):
         """Type an answer Swoopdrop gave into the focused field: one `type`
-        line through the same path as MCP act (safety gate, current mode,
+        line through the session execution path (safety gate, current mode,
         client acknowledgement). Runs as the session job so Stop cancels it."""
         if not isinstance(text, str):
             raise ValueError("invalid answer")
@@ -951,7 +950,7 @@ class Session:
                 return dict(stopped=True)
             case "run_task":
                 args.pop("user", None)
-                return await self.start(**args, user=False)  # an MCP client, not the user
+                return await self.start(**args, user=False)  # programmatic caller, not the interactive user
             case "act":
                 self.idle()
                 self.validate_mode(self.mode)
