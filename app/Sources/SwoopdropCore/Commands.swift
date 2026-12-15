@@ -263,8 +263,7 @@ public enum CommandParser {
         }
 
         if verb == "point" {
-            // `point X Y "label"`. The brain's pointer lane (`point "..."`)
-            // never reaches the client.
+            // `point X Y "label"`
             guard let m = rest.range(of: #"^-?\d+(?:\.\d+)?[\s,]+-?\d+(?:\.\d+)?"#, options: .regularExpression) else {
                 return verbWord.first?.isUppercase == true ? nil : bad("point needs X Y or #N")
             }

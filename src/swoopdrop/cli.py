@@ -15,8 +15,6 @@ from pathlib import Path
 from . import __version__
 from .config import Config, ConfigError, load_config, split_spec
 
-DEFAULT_PING_MODELS: dict[str, str] = {}
-
 
 # --------------------------------------------------------------------- helpers
 def _config_from_args(args) -> Config:
