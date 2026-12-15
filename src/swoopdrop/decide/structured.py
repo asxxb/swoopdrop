@@ -3,7 +3,7 @@
 import json
 from time import perf_counter
 
-from ..providers.base import Message, Provider
+from .._http import Message, Provider
 from .base import Answer, Question
 
 

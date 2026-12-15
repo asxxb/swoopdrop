@@ -5,8 +5,8 @@ from __future__ import annotations
 import re
 from typing import AsyncIterator, Sequence
 
-from ._http import sse_json
-from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
+from .._http import sse_json
+from .._http import Frame, Message, ProviderError, StreamTiming, ToolSpec
 
 
 def default_thinking(model: str) -> dict | None:

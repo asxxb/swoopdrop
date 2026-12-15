@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 from typing import AsyncIterator, Sequence
 
-from .base import Frame, Message, StreamTiming, ToolSpec
+from .._http import Frame, Message, StreamTiming, ToolSpec
 
 DEFAULT_SCRIPT = 'open "Safari"\nwait 500\ndone "opened Safari (scripted)"\n'
 # `fake:demo`: the app's first-run dry run. No key, no network, and in dry-run

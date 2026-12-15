@@ -23,7 +23,7 @@ from websockets.asyncio.server import unix_serve
 from swoopdrop.cli import _key_vendor, chatgpt_plan_check
 from swoopdrop.config import Config
 from swoopdrop.providers import chatgpt, get_provider
-from swoopdrop.providers.base import Message, ProviderError
+from swoopdrop._http import Message, ProviderError
 from swoopdrop.server import Hub
 from swoopdrop.server.session import HEADER
 from swoopdrop.types import Frame

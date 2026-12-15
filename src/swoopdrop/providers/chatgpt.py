@@ -47,7 +47,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Sequence
 
 from .. import __version__
-from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
+from .._http import Frame, Message, ProviderError, StreamTiming, ToolSpec
 
 TOOL_NAME = "swoopdrop_commands"
 MAX_LINES_PER_CALL = 24

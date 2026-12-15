@@ -17,8 +17,8 @@ from typing import Any, AsyncIterator, Mapping, Sequence
 
 from ..act.keys import normalize_key
 from ..commands import MAX_TYPE_CHARS, MAX_WAIT_MS
-from ._http import sse_json
-from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
+from .._http import sse_json
+from .._http import Frame, Message, ProviderError, StreamTiming, ToolSpec
 from .gemini import default_thinking
 
 DEFAULT_MODEL = "gemini-4-neon"

@@ -9,8 +9,8 @@ from urllib.parse import urlsplit
 from ..commands import model_space
 from ..config import _is_loopback
 from ..redact import redact
-from ._http import sse_json
-from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
+from .._http import sse_json
+from .._http import Frame, Message, ProviderError, StreamTiming, ToolSpec
 
 OLLAMA_PORT = 11434
 # Thinking off on Ollama. /v1/chat/completions reads `reasoning_effort`

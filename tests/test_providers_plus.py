@@ -17,7 +17,7 @@ from swoopdrop import catalog
 from swoopdrop.cli import main
 from swoopdrop.config import Config, load_config
 from swoopdrop.providers import get_provider
-from swoopdrop.providers.base import Frame, Message, ProviderError, ToolSpec
+from swoopdrop._http import Frame, Message, ProviderError, ToolSpec
 from swoopdrop.providers.openai_compatible import is_ollama
 from swoopdrop.providers.vercel import tool_call_line
 

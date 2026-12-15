@@ -37,7 +37,7 @@ from ..commands import (
 )
 from ..decide import base as dq
 from ..decide.base import Decider
-from ..providers.base import Message, Provider
+from .._http import Message, Provider
 from ..safety.gate import SafetyGate, Verdict
 from ..safety.killswitch import KillSwitch
 from ..tasks import TaskStore

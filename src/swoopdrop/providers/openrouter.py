@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Sequence
 
-from .base import Frame, Message, ProviderError
+from .._http import Frame, Message, ProviderError
 from .openai_compatible import OpenAICompatibleProvider
 
 
@@ -29,7 +29,7 @@ class OpenRouterProvider(OpenAICompatibleProvider):
 
 async def list_models(base_url: str = "https://openrouter.ai/api/v1") -> list[dict]:
     """Public model list (no key needed)."""
-    from ._http import client
+    from .._http import client
 
     resp = await client(base_url).get(f"{base_url}/models")
     resp.raise_for_status()

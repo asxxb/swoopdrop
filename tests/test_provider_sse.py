@@ -2,8 +2,8 @@ import asyncio
 
 import httpx
 
-from swoopdrop.providers import _http
-from swoopdrop.providers.base import Message
+from swoopdrop import _http
+from swoopdrop._http import Message
 from swoopdrop.providers.openai_compatible import OpenAICompatibleProvider
 
 

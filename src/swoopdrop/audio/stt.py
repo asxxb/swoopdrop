@@ -29,7 +29,7 @@ from typing import Protocol
 import httpx
 
 from ..config import Config, split_spec
-from ..providers._http import _safe_error_text, client
+from .._http import _safe_error_text, client
 
 LOCAL_VENDOR = "whisper-local"
 LOCAL_RATE = 16000  # what Whisper models take; resampling here keeps the server simple

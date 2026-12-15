@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Sequence
 
 from ..commands import NORM1000
-from .base import Frame, Message, ProviderError
+from .._http import Frame, Message, ProviderError
 from .openai_compatible import OpenAICompatibleProvider
 
 

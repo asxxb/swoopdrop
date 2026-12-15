@@ -19,8 +19,8 @@ from websockets.frames import Close
 
 from swoopdrop.commands import Command, parse_line
 from swoopdrop.config import Config
-from swoopdrop.providers import _http
-from swoopdrop.providers.base import Frame, Message, Provider, ProviderError, ToolSpec
+from swoopdrop import _http
+from swoopdrop._http import Frame, Message, Provider, ProviderError, ToolSpec
 from swoopdrop.providers.gemini_computer_use import (
     DEFAULT_ENVIRONMENT,
     DEFAULT_MODEL as CU_DEFAULT_MODEL,

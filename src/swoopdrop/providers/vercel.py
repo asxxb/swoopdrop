@@ -19,8 +19,8 @@ from typing import Any, AsyncIterator, Sequence
 
 from ..commands import quote
 from ..redact import redact
-from ._http import sse_json
-from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
+from .._http import sse_json
+from .._http import Frame, Message, ProviderError, StreamTiming, ToolSpec
 from .openai_compatible import OpenAICompatibleProvider
 
 BASE_URL = "https://ai-gateway.vercel.sh/v1"

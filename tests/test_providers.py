@@ -6,8 +6,9 @@ import pytest
 
 from swoopdrop.config import Config, load_config, split_spec
 from swoopdrop.decide import get_decider
-from swoopdrop.providers import _http, get_provider
-from swoopdrop.providers.base import Message, ProviderError
+from swoopdrop import _http
+from swoopdrop._http import Message, ProviderError
+from swoopdrop.providers import get_provider
 from swoopdrop.types import Frame
 
 FRAME = Frame(b"jpg", 4, 2, 0.0)

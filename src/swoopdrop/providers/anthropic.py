@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import AsyncIterator, Sequence
 
-from ._http import sse_json
-from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
+from .._http import sse_json
+from .._http import Frame, Message, ProviderError, StreamTiming, ToolSpec
 
 API_VERSION = "2023-06-01"
 

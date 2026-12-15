@@ -20,7 +20,7 @@ import certifi
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed
 
-from ..providers.base import ProviderError
+from .._http import ProviderError
 from ..types import Frame, ToolSpec
 from .base import LiveEvent, Usage
 

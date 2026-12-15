@@ -7,7 +7,7 @@ from dataclasses import asdict
 
 import httpx
 
-from .base import Frame, Message, ProviderError, StreamTiming
+from .._http import Frame, Message, ProviderError, StreamTiming
 
 
 def image_part(frame: Frame):

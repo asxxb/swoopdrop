@@ -5,7 +5,7 @@ from time import perf_counter
 
 import httpx
 
-from ..providers._http import client
+from .._http import client
 from ..providers.openai_responses import image_part
 from .structured import answers, levels, validate
 

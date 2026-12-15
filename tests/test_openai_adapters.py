@@ -9,7 +9,7 @@ from swoopdrop.decide.base import Question
 from swoopdrop.decide.jev import JevDecider
 from swoopdrop.decide.openai_decisions import OpenAIDecisions
 from swoopdrop.decide.structured import StructuredDecider
-from swoopdrop.providers.base import Frame, Message, ProviderError, ToolSpec
+from swoopdrop._http import Frame, Message, ProviderError, ToolSpec
 from swoopdrop.providers.openai_realtime import OpenAIRealtime
 from swoopdrop.providers.openai_responses import OpenAIResponses
 

@@ -11,7 +11,7 @@ from urllib.parse import urlencode
 import certifi
 from websockets.asyncio.client import connect
 
-from .base import ProviderError, StreamTiming
+from .._http import ProviderError, StreamTiming
 from .openai_responses import image_part
 
 

@@ -20,7 +20,7 @@ from typing import Any, Awaitable, Callable
 
 from ..commands import POINTER, Command, parse_line
 from ..elements import ElementStore, ElementTable
-from ..providers.base import Message
+from .._http import Message
 from ..types import Frame
 
 TEXT_ROLES = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"}

@@ -7,7 +7,7 @@ import inspect
 from typing import Any
 
 from ..config import Config, split_spec
-from .base import Frame, Message, Provider, ProviderError, StreamTiming, ToolSpec
+from .._http import Frame, Message, Provider, ProviderError, StreamTiming, ToolSpec
 
 __all__ = ["get_provider", "VENDORS", "Provider", "Message", "Frame", "ToolSpec", "StreamTiming", "ProviderError"]
 

@@ -1,19 +1,89 @@
-"""Small shared HTTP helpers for adapters (httpx only, no vendor SDKs)."""
+"""Shared HTTP helpers and provider contract (httpx only, no vendor SDKs)."""
 
 from __future__ import annotations
 
 import asyncio
 import json
-from typing import Any, AsyncIterator
+import time
+from dataclasses import dataclass, field
+from typing import Any, AsyncIterator, Protocol, Sequence, runtime_checkable
 
 import httpx
 
-from ..config import _is_loopback
-from ..redact import redact
-from .base import ProviderError, StreamTiming
+from .config import _is_loopback
+from .redact import redact
+from .types import Frame, Message, ToolSpec
+
+__all__ = [
+    "DEFAULT_TIMEOUT",
+    "USER_AGENT",
+    "Frame",
+    "Message",
+    "Provider",
+    "ProviderError",
+    "StreamTiming",
+    "ToolSpec",
+    "_origin",
+    "_safe_error_text",
+    "aclose_all",
+    "client",
+    "post_json",
+    "sse_json",
+]
 
 DEFAULT_TIMEOUT = httpx.Timeout(connect=10.0, read=60.0, write=30.0, pool=10.0)
 USER_AGENT = "swoopdrop/0.1"
+
+
+class ProviderError(RuntimeError):
+    """Raised for HTTP or protocol errors. The message is scrubbed of
+    configured keys and token shapes (`swoopdrop.redact`) as a backstop;
+    adapters should still never put a key in it."""
+
+    def __init__(self, *args: object) -> None:
+        super().__init__(*(redact(a) if isinstance(a, str) else a for a in args))
+
+
+@dataclass
+class StreamTiming:
+    """Wall-clock marks (time.monotonic seconds) for one streamed request."""
+
+    request_start: float = field(default_factory=time.monotonic)
+    headers_at: float | None = None  # response headers received (transport done)
+    first_token_at: float | None = None  # first non-empty text delta
+    done_at: float | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+
+    def mark_headers(self) -> None:
+        if self.headers_at is None:
+            self.headers_at = time.monotonic()
+
+    def mark_token(self) -> None:
+        if self.first_token_at is None:
+            self.first_token_at = time.monotonic()
+
+    def mark_done(self) -> None:
+        self.done_at = time.monotonic()
+
+
+@runtime_checkable
+class Provider(Protocol):
+    name: str
+    supports_images: bool
+    supports_audio_in: bool
+
+    def stream(
+        self,
+        messages: list[Message],
+        *,
+        images: Sequence[Frame] = (),
+        tools: Sequence[ToolSpec] = (),
+        max_tokens: int = 800,
+    ) -> AsyncIterator[str]:
+        """Yield text deltas. Implemented as `async def ... yield`."""
+        ...
+
 
 # base URL -> (event loop, pooled client). An httpx.AsyncClient belongs to
 # the loop that first used it (its pool holds loop-owned sockets and locks),

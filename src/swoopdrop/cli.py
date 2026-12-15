@@ -162,7 +162,7 @@ def _perm_checks() -> list[tuple[str, str, str]]:
 
 async def _ping(spec: str, cfg: Config) -> str:
     from .providers import get_provider
-    from .providers.base import Message
+    from ._http import Message
 
     try:
         p = get_provider(spec, cfg)
@@ -642,7 +642,7 @@ async def _run_async(args, cfg: Config) -> int:
     from .clock import SessionClock
     from .decide import get_decider
     from .providers import get_provider
-    from .providers._http import aclose_all
+    from ._http import aclose_all
     from .safety import KillSwitch, SafetyGate, terminal_confirm
     from .tasks import TaskStore
     from .telemetry import Telemetry

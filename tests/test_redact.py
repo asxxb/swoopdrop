@@ -11,8 +11,9 @@ import httpx
 import pytest
 
 from swoopdrop.config import Config
-from swoopdrop.providers import _http, get_provider
-from swoopdrop.providers.base import Message, ProviderError
+from swoopdrop import _http
+from swoopdrop._http import Message, ProviderError
+from swoopdrop.providers import get_provider
 from swoopdrop.redact import MARK, redact
 from swoopdrop.types import Frame
 

@@ -93,7 +93,7 @@ class StubGeminiSession:
 
     async def recv_message(self):
         if not self.msgs:
-            from swoopdrop.providers.base import ProviderError
+            from swoopdrop._http import ProviderError
 
             raise ProviderError("closed")
         return self.msgs.pop(0)
