@@ -154,6 +154,26 @@ public enum BuddyState: String, CaseIterable, Sendable {
     }
 }
 
+/// The brain uses Listening between tasks even when the client microphone is closed.
+public struct MenuBarActivity: Equatable, Sendable {
+    public let label: BuddyState
+    public let microphoneOpen: Bool
+
+    public init(label: BuddyState, microphoneOpen: Bool) {
+        self.label = label
+        self.microphoneOpen = microphoneOpen
+    }
+
+    public var displayLabel: BuddyState {
+        guard label == .idle || label == .listening else { return label }
+        return microphoneOpen ? .listening : .idle
+    }
+
+    public var isActive: Bool {
+        microphoneOpen || label == .thinking || label == .working || label == .waiting
+    }
+}
+
 extension NSColor {
     convenience init(hex: UInt32, alpha: CGFloat = 1) {
         self.init(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,

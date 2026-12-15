@@ -94,21 +94,6 @@ enum TaskBook {
 
 enum ConnectionStatus: Equatable { case off, connecting, connected, unreachable(String) }
 
-/// The brain uses Listening between tasks even when the client microphone is closed.
-struct MenuBarActivity {
-    let label: BuddyState
-    let microphoneOpen: Bool
-
-    var displayLabel: BuddyState {
-        guard label == .idle || label == .listening else { return label }
-        return microphoneOpen ? .listening : .idle
-    }
-
-    var isActive: Bool {
-        microphoneOpen || label == .thinking || label == .working || label == .waiting
-    }
-}
-
 /// App-wide state. Settings persist in UserDefaults, history in Application
 /// Support, API keys in the Keychain (never in files).
 final class AppState: ObservableObject {
@@ -683,6 +668,7 @@ final class AppState: ObservableObject {
             cfg.speech = nil  // silent: no spoken `say`
         }
         let s = ClientSession(config: cfg, overlay: overlay)
+        s.microphoneOpen = listening
         s.events.connected = { [weak self, weak s] created in
             guard let self, let s, self.session === s else { return }
             self.status = .connected
@@ -704,7 +690,10 @@ final class AppState: ObservableObject {
             self?.demoSaid = text
             self?.showAnswer(text)
         }
-        s.events.label = { [weak self] l in self?.label = BuddyState(label: l.label) }
+        s.events.label = { [weak self] l in
+            guard let self else { return }
+            self.label = MenuBarActivity(label: BuddyState(label: l.label), microphoneOpen: self.listening).displayLabel
+        }
         s.events.task = { [weak self] t in self?.taskUpdated(t) }
         s.events.commandDone = { [weak self] c, out in
             if c.line.hasPrefix("type ") { self?.insertFinished(ok: out.ok, dryRun: c.mode == InputMode.dryRun.rawValue) }
@@ -813,6 +802,7 @@ final class AppState: ObservableObject {
         do {
             try mic.start()
             listening = true
+            session?.microphoneOpen = true
             overlay.model.set(state: .listening)
         } catch {
             overlay.model.showError("Microphone unavailable")
@@ -823,6 +813,7 @@ final class AppState: ObservableObject {
         guard listening else { return }
         mic.stop()
         listening = false
+        session?.microphoneOpen = false
         session?.endAudio()
         overlay.model.set(state: .thinking)
     }

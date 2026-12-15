@@ -105,6 +105,8 @@ public final class ClientSession {
     public private(set) var sessionID: String?
     public private(set) var busy = false
     public private(set) var stopped = false
+    /// Whether push-to-talk currently holds the client microphone open.
+    public var microphoneOpen = false
     var capturer: ScreenCapturer?
     var tap: UserInputTap?
     var history: FrameHistory
@@ -563,7 +565,8 @@ public final class ClientSession {
         case EventType.labelUpdated:
             if let l = try? env.payload(LabelUpdated.self) {
                 if l.label == "Paused" || l.label == "Listening" { halt(nack: nil) }
-                overlay?.model.setLabel(l.label, detail: l.detail)
+                let mapped = MenuBarActivity(label: BuddyState(label: l.label), microphoneOpen: microphoneOpen).displayLabel
+                overlay?.model.setLabel(mapped.word, detail: l.detail)
                 events.label(l)
             }
         case EventType.commands:

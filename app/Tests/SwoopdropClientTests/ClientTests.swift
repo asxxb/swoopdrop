@@ -966,4 +966,37 @@ import Testing
         let out = ex.axType("hello", field: okField, planned: [])
         #expect(out?.ok == true && out?.via == "ax-value")
     }
+
+    @MainActor @Test func restingListeningLabelMapsToIdleUnlessMicOpen() throws {
+        let overlay = OverlayController()
+        let session = ClientSession(config: SessionConfig(), overlay: overlay)
+
+        func sendLabel(_ label: String, detail: String? = nil) throws {
+            let env = Envelope(type: EventType.labelUpdated, ts: 1,
+                               data: try JSONValue.from(LabelUpdated(label: label, detail: detail)))
+            session.handle(env)
+        }
+
+        // Resting brain Listening with closed mic -> static idle companion.
+        try sendLabel("Listening")
+        #expect(overlay.model.state == .idle)
+        #expect(overlay.model.labelText.isEmpty)
+        #expect(!overlay.model.isAnimating)
+
+        // Open microphone -> Listening stays active and animated.
+        session.microphoneOpen = true
+        try sendLabel("Listening")
+        #expect(overlay.model.state == .listening)
+        #expect(overlay.model.labelText == "Listening")
+        #expect(overlay.model.isAnimating)
+
+        // Closing microphone returns subsequent Listening to static idle; Working still shows detail.
+        session.microphoneOpen = false
+        try sendLabel("Working", detail: "Click button")
+        #expect(overlay.model.state == .working)
+        #expect(overlay.model.labelText == "Click button")
+        try sendLabel("Listening")
+        #expect(overlay.model.state == .idle)
+        #expect(!overlay.model.isAnimating)
+    }
 }
