@@ -692,6 +692,11 @@ import Testing
 
         m.set(state: .idle, text: "")
         #expect(publishes == 0)
+
+        m.requestConfirm(id: "c1", summary: "Run", countdown: 5)
+        let afterRequest = publishes
+        m.hoverConfirm(false)
+        #expect(publishes == afterRequest)
     }
 
     @Test func keyboardLayoutResolvesNamedKeysToFixedCodes() {

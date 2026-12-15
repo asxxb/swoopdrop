@@ -205,7 +205,7 @@ public final class BuddyModel: ObservableObject {
         let t = Self.now
         if inside, c.hoverStart == nil { c.hoverStart = t }
         if !inside, let h = c.hoverStart { c.pausedFor += t - h; c.hoverStart = nil }
-        confirm = c
+        if c != confirm { confirm = c }
         onNeedStep?()
     }
 
@@ -363,8 +363,9 @@ public final class BuddyModel: ObservableObject {
         if let r = ripple, t - r.time > 0.6 { ripple = nil }
         if let b = burstStart, t - b > 0.7 { burstStart = nil }
         if p != pose { pose = p }
+        let countingConfirm = confirm.map { $0.hoverStart == nil } ?? false
         let needsEffectTime = !ink.isEmpty || ripple != nil || burstStart != nil || bubble != nil
-            || confirm != nil || state == .listening || state == .thinking
+            || countingConfirm || state == .listening || state == .thinking
         if needsEffectTime && effectTime != t { effectTime = t }
     }
 }
