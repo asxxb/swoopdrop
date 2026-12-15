@@ -732,6 +732,41 @@ import Testing
         #expect(!overlay.drawing.shouldShowPanels)
     }
 
+    @MainActor @Test func cursorFollowingDrivesLowRateTimerAndStopsWhenSettled() {
+        let overlay = OverlayController()
+        var cursor = Displays.pointer
+        overlay.pointerProvider = { cursor }
+        overlay.setActiveForTesting(true)
+        defer { overlay.hide() }
+
+        #expect(!overlay.isTimerRunning)
+        #expect(!overlay.isFollowTimerRunning)
+
+        // Move cursor away: followTimer runs at <= 10 Hz, never the 60 Hz animation loop.
+        cursor = CGPoint(x: cursor.x + 240, y: cursor.y + 120)
+        overlay.onPointerMoved()
+        #expect(!overlay.isTimerRunning)
+        #expect(overlay.isFollowTimerRunning)
+
+        // Advance follow steps until the buddy settles at cursor + restOffset.
+        var t = BuddyModel.now
+        for _ in 0..<25 where !overlay.model.cursorSettled {
+            t += 1.0 / OverlayController.followHz
+            overlay.model.followStep(pointer: cursor, now: t)
+        }
+        overlay.followStep()
+        #expect(overlay.model.cursorSettled)
+        #expect(!overlay.isFollowTimerRunning)
+        #expect(!overlay.isTimerRunning)
+
+        // Turning off followPointer ignores pointer moves.
+        overlay.model.followPointer = false
+        cursor = CGPoint(x: cursor.x + 100, y: cursor.y + 50)
+        overlay.onPointerMoved()
+        #expect(!overlay.isFollowTimerRunning)
+        #expect(!overlay.isTimerRunning)
+    }
+
     @Test func keyboardLayoutResolvesNamedKeysToFixedCodes() {
         #expect(KeyboardLayout.shared.resolve("return") == 36)
         #expect(KeyboardLayout.shared.resolve("escape") == 53)

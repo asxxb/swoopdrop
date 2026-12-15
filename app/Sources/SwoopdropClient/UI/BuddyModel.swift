@@ -98,7 +98,10 @@ public final class BuddyModel: ObservableObject {
     @Published public var ink: [Ink] = []
     @Published public var visible = true {
         didSet {
-            if visible != oldValue { onNeedStep?() }
+            if visible != oldValue {
+                onNeedStep?()
+                onNeedFollow?()
+            }
         }
     }
     @Published public private(set) var burstStart: Double?
@@ -112,7 +115,11 @@ public final class BuddyModel: ObservableObject {
         didSet {
             if followPointer && !oldValue {
                 cursorSettled = false
-                onNeedStep?()
+                onNeedFollow?()
+            } else if !followPointer {
+                cursorSettled = true
+                velocity = .zero
+                onNeedFollow?()
             }
         }
     }
@@ -121,12 +128,14 @@ public final class BuddyModel: ObservableObject {
     public var onStop: (() -> Void)?
     public var onConfirm: ((String, Bool) -> Void)?
     var onNeedStep: (() -> Void)?
+    var onNeedFollow: (() -> Void)?
 
     var flight: Flight?
     var landing: [(Double, () -> Void)] = []
     var velocity = CGPoint.zero
     var cursorSettled = true
     var lastAdvance: Double = 0
+    var lastFollow: Double = 0
     var lastStateChange: Double = 0
     var errorStart: Double?
     var stateReset: Double?
@@ -137,7 +146,7 @@ public final class BuddyModel: ObservableObject {
         visible || !ink.isEmpty || !pose.trail.isEmpty || ripple != nil
     }
 
-    /// True while the companion has active motion, timed effects, or a live animated state.
+    /// True while the companion has active 60 Hz motion, timed effects, or a live animated state.
     public var isAnimating: Bool { isAnimating(at: Self.now) }
 
     public func isAnimating(at t: Double) -> Bool {
@@ -146,8 +155,13 @@ public final class BuddyModel: ObservableObject {
         if confirm != nil || bubble != nil || !ink.isEmpty || holdUntil != nil { return true }
         if rawLevel > 0.002 || micLevel > 0.002 { return true }
         if state == .listening || state == .thinking { return true }
-        if !cursorSettled { return true }
         return false
+    }
+
+    /// True when idle cursor-following is allowed for the companion.
+    public func canFollowPointer(at t: Double = BuddyModel.now) -> Bool {
+        followPointer && visible && state != .working && state != .waiting
+            && !(holdUntil.map { t < $0 } ?? false) && flight == nil && tracePath == nil
     }
 
     public init() {
@@ -294,11 +308,52 @@ public final class BuddyModel: ObservableObject {
         onNeedStep?()
     }
 
+    private func stepSpring(toward pointer: CGPoint, pose p: inout Pose, dt: Double) {
+        let target = CGPoint(x: pointer.x + Theme.Buddy.restOffset.width, y: pointer.y + Theme.Buddy.restOffset.height)
+        var remaining = max(0, dt)
+        let subStep = 1.0 / 60
+        while remaining > 0 {
+            let h = min(subStep, remaining)
+            remaining -= h
+            let dx = target.x - p.tip.x, dy = target.y - p.tip.y
+            if hypot(dx, dy) < 0.5 && hypot(velocity.x, velocity.y) < 0.5 {
+                p.tip = target
+                velocity = .zero
+                cursorSettled = true
+                p.trail = []
+                return
+            }
+            cursorSettled = false
+            let k = 120.0, damp = 2 * sqrt(k) * 0.72
+            let ax = k * dx - damp * velocity.x
+            let ay = k * dy - damp * velocity.y
+            velocity = CGPoint(x: velocity.x + ax * h, y: velocity.y + ay * h)
+            p.tip = CGPoint(x: p.tip.x + velocity.x * h, y: p.tip.y + velocity.y * h)
+        }
+        p.trail = []
+    }
+
+    /// Low-rate cursor-following step used outside the 60 Hz animation loop.
+    public func followStep(pointer: CGPoint, now t: Double = BuddyModel.now) {
+        guard canFollowPointer(at: t) else {
+            cursorSettled = true
+            velocity = .zero
+            return
+        }
+        let dt = lastFollow == 0 ? 1.0 / 10 : max(1.0 / 60, min(0.15, t - lastFollow))
+        lastFollow = t
+        clockTime = t
+        var p = pose
+        stepSpring(toward: pointer, pose: &p, dt: dt)
+        if p != pose { pose = p }
+    }
+
     // MARK: - Frame step
 
     public func advance(pointer: CGPoint, now t: Double = BuddyModel.now) {
         let dt = lastAdvance == 0 ? 1.0 / 60 : max(0, min(0.05, t - lastAdvance))
         lastAdvance = t
+        lastFollow = t
         clockTime = t
         var p = pose
         // mic level: 40 ms attack, 180 ms release
@@ -332,22 +387,7 @@ public final class BuddyModel: ObservableObject {
                 clickRipple(at: f.end, time: t)
             }
         } else if followPointer && state != .working && state != .waiting && !(holdUntil.map { t < $0 } ?? false) {
-            // Critically-damped-ish spring toward pointer + rest offset.
-            let target = CGPoint(x: pointer.x + Theme.Buddy.restOffset.width, y: pointer.y + Theme.Buddy.restOffset.height)
-            let dx = target.x - p.tip.x, dy = target.y - p.tip.y
-            if hypot(dx, dy) < 0.5 && hypot(velocity.x, velocity.y) < 0.5 {
-                p.tip = target
-                velocity = .zero
-                cursorSettled = true
-            } else {
-                cursorSettled = false
-                let k = 120.0, damp = 2 * sqrt(k) * 0.72
-                let ax = k * dx - damp * velocity.x
-                let ay = k * dy - damp * velocity.y
-                velocity = CGPoint(x: velocity.x + ax * dt, y: velocity.y + ay * dt)
-                p.tip = CGPoint(x: p.tip.x + velocity.x * dt, y: p.tip.y + velocity.y * dt)
-            }
-            p.trail = []
+            stepSpring(toward: pointer, pose: &p, dt: dt)
         } else {
             cursorSettled = true
         }

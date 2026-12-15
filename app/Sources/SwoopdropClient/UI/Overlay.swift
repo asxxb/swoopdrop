@@ -204,24 +204,41 @@ struct PillContent: View {
     }
 }
 
-/// Owns the overlay windows and steps the model at 60 Hz when animating.
+/// Owns the overlay windows, stepping animations at 60 Hz only when needed
+/// and driving idle cursor-following at a low rate from pointer-move events.
 public final class OverlayController {
+    public static let followHz: Double = 10
+
     public let model: BuddyModel
     /// The drawing layer: shapes, ink and the answer card (DrawOverlay.swift).
     public let drawing = DrawOverlayController()
     var panels: [OverlayPanel] = []
     var timer: Timer?
+    var followTimer: Timer?
     var observer: NSObjectProtocol?
+    var globalMouseMonitor: Any?
+    var localMouseMonitor: Any?
     var shown = false
     var stepping = false
+    var lastFollowDispatch: Double = 0
+    var pointerProvider: () -> CGPoint = { Displays.pointer }
 
     public var isTimerRunning: Bool { timer != nil }
+    public var isFollowTimerRunning: Bool { followTimer != nil }
     var shouldShowPanels: Bool { shown && model.hasVisibleContent }
 
     public init(model: BuddyModel = BuddyModel()) {
         self.model = model
         self.model.onNeedStep = { [weak self] in self?.ensureTimerIfNeeded() }
+        self.model.onNeedFollow = { [weak self] in self?.ensureFollowIfNeeded() }
         self.drawing.store.onNeedStep = { [weak self] in self?.ensureTimerIfNeeded() }
+    }
+
+    deinit {
+        stopTimer()
+        stopFollowTimer()
+        removeMouseMonitors()
+        if let observer { NotificationCenter.default.removeObserver(observer) }
     }
 
     public func show() {
@@ -229,6 +246,8 @@ public final class OverlayController {
         drawing.show()
         rebuild()
         stopTimer()
+        stopFollowTimer()
+        installMouseMonitors()
         if observer == nil {
             observer = NotificationCenter.default.addObserver(
                 forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
@@ -243,6 +262,8 @@ public final class OverlayController {
     public func hide() {
         shown = false
         stopTimer()
+        stopFollowTimer()
+        removeMouseMonitors()
         for p in panels {
             p.orderOut(nil)
             if !p.ignoresMouseEvents { p.ignoresMouseEvents = true }
@@ -278,6 +299,7 @@ public final class OverlayController {
         syncVisibility()
         drawing.syncVisibility()
         if model.isAnimating || drawing.isAnimating {
+            stopFollowTimer()
             guard timer == nil else { return }
             let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.step() }
             RunLoop.main.add(t, forMode: .common)
@@ -292,10 +314,91 @@ public final class OverlayController {
         timer = nil
     }
 
+    func ensureFollowIfNeeded() {
+        guard shown else { return }
+        if !model.canFollowPointer() {
+            stopFollowTimer()
+            return
+        }
+        guard timer == nil, !model.isAnimating, !drawing.isAnimating else { return }
+        if !model.cursorSettled, followTimer == nil {
+            let t = Timer(timeInterval: 1.0 / Self.followHz, repeats: true) { [weak self] _ in self?.followStep() }
+            RunLoop.main.add(t, forMode: .common)
+            followTimer = t
+        }
+    }
+
+    func stopFollowTimer() {
+        followTimer?.invalidate()
+        followTimer = nil
+    }
+
+    func installMouseMonitors() {
+        guard globalMouseMonitor == nil, localMouseMonitor == nil else { return }
+        let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] _ in
+            self?.onPointerMoved()
+        }
+        localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+            self?.onPointerMoved()
+            return event
+        }
+    }
+
+    func removeMouseMonitors() {
+        if let m = globalMouseMonitor {
+            NSEvent.removeMonitor(m)
+            globalMouseMonitor = nil
+        }
+        if let m = localMouseMonitor {
+            NSEvent.removeMonitor(m)
+            localMouseMonitor = nil
+        }
+    }
+
+    func onPointerMoved() {
+        guard shown, timer == nil, !model.isAnimating, !drawing.isAnimating, model.canFollowPointer() else { return }
+        model.cursorSettled = false
+        let now = BuddyModel.now
+        if now - lastFollowDispatch >= 1.0 / Self.followHz {
+            lastFollowDispatch = now
+            followStep()
+        }
+        ensureFollowIfNeeded()
+    }
+
+    func followStep() {
+        guard shown, timer == nil, !model.isAnimating, !drawing.isAnimating, model.canFollowPointer() else {
+            stopFollowTimer()
+            return
+        }
+        let pointer = pointerProvider()
+        model.followStep(pointer: pointer)
+        updatePillHitTesting(pointer: pointer)
+        if model.cursorSettled {
+            stopFollowTimer()
+        }
+    }
+
     func setActiveForTesting(_ on: Bool) {
         shown = on
         drawing.shown = on
-        if on { ensureTimerIfNeeded() } else { stopTimer() }
+        if on {
+            ensureTimerIfNeeded()
+            ensureFollowIfNeeded()
+        } else {
+            stopTimer()
+            stopFollowTimer()
+        }
+    }
+
+    func updatePillHitTesting(pointer: CGPoint) {
+        let pill = shouldShowPanels ? model.pillRect?.insetBy(dx: -2, dy: -2) : nil
+        OwnWindows.setTakingClicks(pill.map { [$0] } ?? [])
+        let overPill = pill?.contains(pointer) ?? false
+        for p in panels where p.ignoresMouseEvents == overPill {
+            p.ignoresMouseEvents = !overPill
+        }
     }
 
     /// Let the model see Swoopdrop: include the overlay in screen capture.
@@ -331,21 +434,14 @@ public final class OverlayController {
     func step() {
         stepping = true
         defer { stepping = false }
-        let pointer = Displays.pointer
+        let pointer = pointerProvider()
         model.advance(pointer: pointer)
         drawing.step(pointer: pointer, now: model.clockTime)
         syncVisibility()
-        // Clicks pass through except over a pill.
-        let pill = shouldShowPanels ? model.pillRect?.insetBy(dx: -2, dy: -2) : nil
-        // The pill takes clicks once the pointer reaches it, so drive mode
-        // treats it as a window on top even while the panel lets clicks through.
-        OwnWindows.setTakingClicks(pill.map { [$0] } ?? [])
-        let overPill = pill?.contains(pointer) ?? false
-        for p in panels where p.ignoresMouseEvents == overPill {
-            p.ignoresMouseEvents = !overPill
-        }
+        updatePillHitTesting(pointer: pointer)
         if !model.isAnimating && !drawing.isAnimating {
             stopTimer()
+            ensureFollowIfNeeded()
         }
     }
 }
