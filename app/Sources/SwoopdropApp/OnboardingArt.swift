@@ -80,13 +80,13 @@ struct WelcomeArt: View {
 }
 
 struct ModelArt: View {
-    let selected: String
-    func on(_ names: [String]) -> Bool { names.contains(selected) }
+    let demoMode: Bool
     var body: some View {
         ZStack {
-            SkyChip(text: "OpenAI-compatible", icon: "key.fill", on: on(["OpenAI-compatible"])).offset(x: -115, y: -22)
-            SkyChip(text: "Ollama, on this Mac", icon: "desktopcomputer", on: on(["Local"])).offset(x: -225, y: 24)
-            SkyChip(text: "Demo", icon: "play.fill", on: on(["Demo"])).offset(x: 155, y: 12)
+            SkyChip(text: "Base URL", icon: "link", on: !demoMode).offset(x: -135, y: -22)
+            SkyChip(text: "API key", icon: "key.fill", on: !demoMode).offset(x: -185, y: 24)
+            SkyChip(text: "Model", icon: "cpu", on: !demoMode).offset(x: 135, y: -16)
+            SkyChip(text: "Demo", icon: "play.fill", on: demoMode).offset(x: 145, y: 26)
             BuddyView(state: .thinking).scaleEffect(2.0)
         }
         .environment(\.colorScheme, .light)

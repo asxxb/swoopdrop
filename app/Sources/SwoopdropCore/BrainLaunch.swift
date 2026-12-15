@@ -1,27 +1,23 @@
 import Foundation
 
-/// Pure logic for starting the local brain from the app: which provider spec,
-/// which keys, which command, and what to tell the user when it fails.
+/// Pure logic for starting the local brain from the app: endpoint base URL,
+/// single Keychain API key (shared by planner and STT), model spec, /models
+/// parsing, and what to tell the user when it fails.
 /// The process itself lives in SwoopdropClient/BrainProcess.swift.
 public enum BrainLaunch {
-    /// A provider the app offers, with the brain's vendor prefix and key name.
-    public struct Provider: Equatable, Sendable {
-        public let name: String  // shown in the UI and stored in UserDefaults
-        public let vendor: String  // brain spec prefix
-        public let keyAccount: String?  // Keychain account = env var name
-        public let defaultModel: String
-        public let keyHint: String  // where to get a key, plain words
-        /// Replays a fixed script without looking at the screen: dry run only.
-        public var scripted: Bool { vendor == "fake" }
-    }
+    /// Single Keychain account for the OpenAI-compatible planner and STT.
+    public static let apiKeyAccount = "OPENAI_COMPATIBLE_API_KEY"
+    public static let defaultBaseURL = "http://localhost:8000/v1"
+    public static let fallbackModel = "default"
+    public static let demoSpec = "fake:demo"
 
-    /// What a change of provider, model or key does to a running setup.
+    /// What a change of base URL, model or key does to a running setup.
     public enum SettingsChange: Equatable, Sendable {
         /// Nothing is connected (first run): the next connect uses the new settings.
         case nothing
         /// A brain someone else started: reopen the session (re-applies the mode; Demo = dry run).
         case reconnect
-        /// The brain the app started: stop it and start it again with the new model and keys.
+        /// The brain the app started: stop it and start it again with the new settings and key.
         case restart
     }
 
@@ -30,71 +26,111 @@ public enum BrainLaunch {
         return sessionOpen ? .reconnect : .nothing
     }
 
-    /// The mode a session really gets. The Demo model is always a dry run (its
+    /// The mode a session really gets. Demo mode is always a dry run (its
     /// script would click and type blindly) or Guide (which never acts), and
     /// Drive needs consent.
-    public static func effectiveMode(requested: InputMode, provider name: String, driveConsent: Bool) -> InputMode {
-        if provider(named: name).scripted { return requested == .guide ? .guide : .dryRun }
+    public static func effectiveMode(requested: InputMode, demo: Bool, driveConsent: Bool) -> InputMode {
+        if demo { return requested == .guide ? .guide : .dryRun }
         if requested == .drive && !driveConsent { return .background }
         return requested
     }
 
-    public static let providers: [Provider] = [
-        Provider(name: "OpenAI-compatible", vendor: "openai-compatible", keyAccount: "OPENAI_COMPATIBLE_API_KEY",
-                 defaultModel: "default", keyHint: "Any OpenAI-compatible API endpoint key"),
-        Provider(name: "Local", vendor: "ollama", keyAccount: nil,
-                 defaultModel: "qwen2.5vl:7b", keyHint: "Runs on this Mac with Ollama, no key needed"),
-        Provider(name: "Demo", vendor: "fake", keyAccount: nil,
-                 defaultModel: "demo", keyHint: "A scripted model for a first look: no key, no network"),
-    ]
+    /// Trim whitespace and trailing slashes; fall back to `defaultBaseURL` when empty.
+    public static func normalizedBaseURL(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while s.hasSuffix("/") { s.removeLast() }
+        return s.isEmpty ? defaultBaseURL : s
+    }
 
-    /// Every Keychain account the app can store (Settings > Models > API keys).
-    public static var keyAccounts: [String] { providers.compactMap(\.keyAccount) }
+    /// `<baseURL>/models` when `baseURL` is a valid http(s) URL without credentials.
+    public static func modelsURL(baseURL: String) -> URL? {
+        let normalized = normalizedBaseURL(baseURL)
+        guard let components = URLComponents(string: normalized),
+              let scheme = components.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = components.host, !host.isEmpty,
+              components.user == nil, components.password == nil,
+              components.fragment == nil,
+              let base = components.url
+        else { return nil }
+        return base.appendingPathComponent("models")
+    }
 
-    /// The accounts handed to the brain the app starts: the selected
-    /// provider's key and the OpenAI-compatible key (shared by planner and STT).
-    public static func brainKeyAccounts(provider name: String) -> [String] {
+    /// Parse `/models` JSON (`{"data": [{"id": "..."}]}` or string/id array) into unique non-empty ids.
+    public static func parseModelsPayload(_ data: Data) -> [String] {
+        guard let json = try? JSONSerialization.jsonObject(with: data) else { return [] }
+        let items: [Any]
+        if let dict = json as? [String: Any], let arr = dict["data"] as? [Any] {
+            items = arr
+        } else if let arr = json as? [Any] {
+            items = arr
+        } else {
+            return []
+        }
         var out: [String] = []
-        for a in [provider(named: name).keyAccount, "OPENAI_COMPATIBLE_API_KEY"].compactMap({ $0 }) where !out.contains(a) {
-            out.append(a)
+        for item in items {
+            let id: String?
+            if let s = item as? String {
+                id = s
+            } else if let obj = item as? [String: Any] {
+                id = obj["id"] as? String
+            } else {
+                id = nil
+            }
+            if let t = id?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty, !out.contains(t) {
+                out.append(t)
+            }
         }
         return out
     }
 
+    /// Chosen model when non-empty, else the first fetched model, else `fallbackModel`.
+    public static func resolvedModel(_ model: String, fetched: [String]) -> String {
+        let trimmed = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        return fetched.first ?? fallbackModel
+    }
+
     /// Environment for the brain the app starts: the app's own environment,
-    /// plus the Keychain keys (child process only; never arguments, files or
-    /// the WebSocket), plus the key names (never values) so the brain can say
-    /// where its key came from, plus the exit-with-app switch: the brain quits
-    /// when the app closes its stdin, so a crashed app never leaves a brain
-    /// with stale keys behind.
-    public static func childEnvironment(base: [String: String], keys: [String: String]) -> [String: String] {
+    /// plus the Keychain key (child process only; never arguments, files or
+    /// the WebSocket), plus the key name (never value) so the brain can say
+    /// where its key came from, plus the configured OpenAI-compatible base URL,
+    /// plus the exit-with-app switch.
+    public static func childEnvironment(base: [String: String], keys: [String: String],
+                                        baseURL: String? = nil) -> [String: String] {
         var env = base
         let given = keys.filter { !$0.value.isEmpty }
         for (k, v) in given { env[k] = v }
+        if let raw = baseURL?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            let normalized = normalizedBaseURL(raw)
+            if let c = URLComponents(string: normalized), c.user == nil, c.password == nil {
+                env["SWOOPDROP_OPENAI_COMPATIBLE_BASE_URL"] = normalized
+            }
+        }
         env["SWOOPDROP_APP_KEYS"] = given.keys.sorted().joined(separator: ",")
         env["SWOOPDROP_EXIT_WITH_APP"] = "1"
         env["PYTHONUNBUFFERED"] = "1"
         return env
     }
 
-    /// In-memory fingerprint of the keys a brain was started with, so a
-    /// changed key restarts it. Hasher is seeded per process; never persisted.
-    public static func fingerprint(_ keys: [String: String]) -> Int {
+    /// In-memory fingerprint of the keys and base URL a brain was started with,
+    /// so a change restarts it. Hasher is seeded per process; never persisted.
+    public static func fingerprint(_ keys: [String: String], baseURL: String = "") -> Int {
         var h = Hasher()
         for (k, v) in keys.filter({ !$0.value.isEmpty }).sorted(by: { $0.key < $1.key }) {
             h.combine(k)
             h.combine(v)
         }
+        let trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { h.combine(normalizedBaseURL(trimmed)) }
         return h.finalize()
     }
 
     /// Plain words when the app talks to a brain it did not start: keys saved
     /// in the app are not pushed to it.
-    public static func externalBrainNote(brainURL: String, provider name: String, keySaved: Bool) -> String {
-        let p = provider(named: name)
+    public static func externalBrainNote(brainURL: String, keySaved: Bool) -> String {
         var note = "Using the brain already running at \(brainURL)."
-        if let account = p.keyAccount, keySaved {
-            note += " Your \(p.name) key is saved in Swoopdrop, but this brain was started outside the app and uses its own environment (\(account))."
+        if keySaved {
+            note += " Your API key is saved in Swoopdrop, but this brain was started outside the app and uses its own environment (\(apiKeyAccount))."
         }
         return note
     }
@@ -113,15 +149,11 @@ public enum BrainLaunch {
         return t
     }
 
-    public static func provider(named name: String) -> Provider {
-        providers.first { $0.name.lowercased() == name.lowercased() } ?? providers[0]
-    }
-
-    /// "OpenAI-compatible" + "gpt-4o" -> "openai-compatible:gpt-4o".
-    public static func spec(provider name: String, model: String) -> String {
-        let p = provider(named: name)
+    /// "gpt-4o" -> "openai-compatible:gpt-4o", or "fake:demo" in Demo mode.
+    public static func spec(model: String, demo: Bool = false) -> String {
+        if demo { return demoSpec }
         let m = model.trimmingCharacters(in: .whitespacesAndNewlines)
-        return "\(p.vendor):\(m.isEmpty ? p.defaultModel : m)"
+        return "openai-compatible:\(m.isEmpty ? fallbackModel : m)"
     }
 
     /// An absolute WebSocket endpoint from the app's Brain settings.
@@ -216,12 +248,7 @@ public enum BrainLaunch {
             return out
         }
 
-        /// Whether the disclosure may say "your voice stays on this Mac" and
-        /// leave out the Live model's company. The setting alone is not
-        /// enough (a brain someone else started ignores it, and our own may
-        /// not have restarted yet): true only when the connected brain
-        /// reported local speech-to-text (`session.created.voice_local`).
-        /// Before it reports, or for an older brain, false.
+        /// Whether the disclosure may say "your voice stays on this Mac".
         public static func staysLocal(brainReported: Bool?) -> Bool { brainReported == true }
     }
 

@@ -33,7 +33,7 @@ enum OnboardingRender {
     static let shots: [Shot] = [
         Shot(name: "1-welcome", step: .welcome),
         Shot(name: "2-model", step: .model),
-        Shot(name: "2-model-local", step: .model) { s in s.provider = "Local"; s.model = "qwen2.5vl:7b" },
+        Shot(name: "2-model-local", step: .model) { s in s.baseURL = "http://127.0.0.1:11434/v1"; s.model = "qwen2.5vl:7b" },
         Shot(name: "3-share", step: .share),
         Shot(name: "3-share-private", step: .share) { s in s.captureMode = .app; s.privateApp = "Safari" },
         Shot(name: "4-permissions", step: .permissions),
@@ -50,8 +50,9 @@ enum OnboardingRender {
     /// off, consent given (so the later steps show their normal state).
     static func reset(_ s: AppState) {
         s.keyIsSaved = { _ in false }  // a first launch: no key saved, no Keychain read
-        s.provider = "OpenAI-compatible"
-        s.model = "default"
+        s.baseURL = BrainLaunch.defaultBaseURL
+        s.model = BrainLaunch.fallbackModel
+        s.demoMode = false
         s.captureMode = .screen
         s.privateApp = ""
         s.mode = .background

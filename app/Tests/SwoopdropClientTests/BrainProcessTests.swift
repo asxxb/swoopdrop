@@ -138,10 +138,9 @@ import Testing
         let b = repoBrain("key")
         let port = freePort()
         // The injected reader stands in for the Keychain.
-        let reader: (String) -> String? = { $0 == "OPENAI_COMPATIBLE_API_KEY" ? Self.syntheticKey : nil }
-        let accounts = BrainLaunch.brainKeyAccounts(provider: "OpenAI-compatible")
+        let reader: (String) -> String? = { $0 == BrainLaunch.apiKeyAccount ? Self.syntheticKey : nil }
         let out = ensure(b, port: port, spec: "openai-compatible:default",
-                         keys: { KeychainStore.keys(for: accounts, read: reader) })
+                         keys: { KeychainStore.keys(for: [BrainLaunch.apiKeyAccount], read: reader) })
         #expect(out == .started, "log: \(b.logTail())")
         let pid = try #require(b.process?.processIdentifier)
         // The brain found the key in its environment and says so by name.

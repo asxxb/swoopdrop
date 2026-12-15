@@ -304,94 +304,92 @@ struct OnboardingView: View {
 
     // MARK: - 2. Model
 
-    enum ModelKind { case compatible, local, demo }
+    var hasKey: Bool { state.keyIsSaved(BrainLaunch.apiKeyAccount) }
 
-    var kind: ModelKind {
-        switch state.provider {
-        case "Local": return .local
-        case "Demo": return .demo
-        default: return .compatible
-        }
-    }
-
-    var chosen: BrainLaunch.Provider { BrainLaunch.provider(named: state.provider) }
-    var hasKey: Bool { chosen.keyAccount.map { state.keyIsSaved($0) } ?? true }
-
-    /// Who receives data with this provider, from the same rule as the disclosure.
-    func dataLine(_ provider: String) -> String {
-        let model = provider == state.provider ? state.model : BrainLaunch.provider(named: provider).defaultModel
-        let r = Disclosure.recipients(provider: provider, model: model,
-                                      apiKey: state.keyIsSaved("OPENAI_COMPATIBLE_API_KEY"),
-                                      localBaseURL: state.localBaseURL, voiceLocal: state.voiceStaysLocal)
+    /// Who receives data for the configured endpoint, from the same rule as disclosure.
+    var dataLine: String {
+        let r = state.recipients
         return r.isEmpty ? "Data stays on this Mac" : "Data goes to \(Disclosure.list(r))"
     }
 
-    func pick(_ name: String) {
-        let before = state.provider
-        state.chooseModel(name)  // restarts a running brain (Run onboarding again)
-        if state.provider != before { keyDraft = KeychainDraft() }
-    }
-
-    /// Under the Demo model. Not "nothing leaves this Mac": with a saved key,
-    /// speech to text may still use the configured server unless Voice stays on this Mac.
-    static let demoLine = "Demo runs on this Mac and never acts. It shows a plan and where it would act. Pick a real model to get work done."
+    static let demoLine = "Demo runs on this Mac and never acts. It shows a plan and where it would act. Use your configured model to get work done."
 
     @ViewBuilder var modelStep: some View {
-        let cols = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
-        LazyVGrid(columns: cols, alignment: .leading, spacing: 12) {
-            OBChoiceCard(icon: "key.fill", title: "OpenAI-compatible", line: "Any OpenAI-compatible API key, kept in the Keychain.",
-                         footnote: dataLine("OpenAI-compatible"), selected: kind == .compatible) { pick("OpenAI-compatible") }
-            OBChoiceCard(icon: "desktopcomputer", title: "Fully local", line: "Ollama on this Mac. No key, no cloud.",
-                         footnote: dataLine("Local"), selected: kind == .local) { pick("Local") }
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Text("Base URL").font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
+                    .frame(width: 72, alignment: .leading)
+                Group {
+                    if isStatic {
+                        OBFieldLook(text: state.baseURL, mono: true)
+                    } else {
+                        TextField(BrainLaunch.defaultBaseURL, text: $state.baseURL)
+                            .font(.system(.body, design: .monospaced))
+                            .textFieldStyle(.roundedBorder)
+                            .onSubmit {
+                                state.demoMode = false
+                                state.fetchModels()
+                                state.applyBrainSettings()
+                            }
+                    }
+                }
+                .obControl("Base URL", hint: "OpenAI-compatible endpoint URL, such as \(BrainLaunch.defaultBaseURL)")
+            }
+            keyRow
+            modelRow
+            Text(dataLine).font(.callout).foregroundStyle(OB.ink2)
+            modelDetail
         }
-        modelDetail.padding(.top, 14)
     }
 
     @ViewBuilder var modelDetail: some View {
         VStack(alignment: .leading, spacing: 10) {
-            switch kind {
-            case .compatible:
-                keyRow
-            case .local:
-                Text("Install Ollama and pull the model once. Swoopdrop never downloads it for you.")
-                    .font(.callout).foregroundStyle(OB.ink2)
-            case .demo:
+            if state.demoMode {
                 HStack(spacing: 10) {
                     OBStatusTag(on: true, onText: "Demo model")
                     Text(Self.demoLine).font(.callout).foregroundStyle(OB.ink2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-            }
-            HStack(spacing: 10) {
-                if kind == .compatible || kind == .local { modelRow }
-                Spacer(minLength: 0)
-                if kind != .demo {
-                    Button("Just looking? Use the Demo model") { pick("Demo") }
-                        .buttonStyle(OBTextButton(accent: true))
-                        .obControl("Just looking? Use the Demo model", hint: "A scripted model with no key and no network, for a first look")
+                Button("Use configured model") { state.useConfiguredModel() }
+                    .buttonStyle(OBTextButton(accent: true))
+                    .obControl("Use configured model", hint: "Leaves Demo mode and uses the base URL and model above")
+            } else {
+                HStack {
+                    if let status = state.modelsStatus {
+                        Text(status).font(.callout).foregroundStyle(OB.ink2)
+                    }
+                    Spacer(minLength: 0)
+                    Button("Just looking? Use the Demo model") {
+                        state.useDemoModel()
+                        state.applyBrainSettings()
+                    }
+                    .buttonStyle(OBTextButton(accent: true))
+                    .obControl("Just looking? Use the Demo model", hint: "A scripted model with no key and no network, for a first look")
                 }
             }
         }
     }
 
     @ViewBuilder var keyRow: some View {
-        if let account = chosen.keyAccount {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
+                Text("API key").font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
+                    .frame(width: 72, alignment: .leading)
                 if hasKey && !keyDraft.replacing {
                     OBStatusTag(on: true, onText: "Key saved in Keychain")
                     Button("Replace") { keyDraft.beginReplacement() }.buttonStyle(OBTextButton(accent: true))
-                        .obControl("Replace key", hint: "Paste a new \(chosen.name) key")
+                        .obControl("Replace key", hint: "Paste a new API key")
                 } else {
                     Group {
                         if isStatic {
-                            OBFieldLook(text: "Paste your \(chosen.name) key", placeholder: true)
+                            OBFieldLook(text: "Paste your API key (optional for local)", placeholder: true)
                         } else {
-                            SecureField("Paste your \(chosen.name) key", text: $keyDraft.value)
+                            SecureField("Paste your API key (optional for local)", text: $keyDraft.value)
                                 .textFieldStyle(.roundedBorder).font(.body)
                                 .onSubmit(saveKey)
                         }
                     }
-                    .obControl("\(chosen.name) API key", hint: "Saved to the login Keychain, never to a file. Return saves it.")
+                    .obControl("API key", hint: "Saved to the login Keychain, never to a file. Return saves it.")
                     Button("Save key", action: saveKey).buttonStyle(OBSecondaryButton()).disabled(!keyDraft.canSave)
                         .obControl("Save key", hint: "Saves the key to the login Keychain")
                 }
@@ -400,7 +398,7 @@ struct OnboardingView: View {
                 Label("Could not save to Keychain. Try again.", systemImage: "exclamationmark.triangle.fill")
                     .font(.callout).foregroundStyle(OB.ink)
             }
-            Text("Get one at \(chosen.keyHint). Kept as \(account) in your login Keychain.")
+            Text("Shared for planner and speech-to-text. Kept as \(BrainLaunch.apiKeyAccount) in your login Keychain.")
                 .font(.callout).foregroundStyle(OB.ink2)
         }
     }
@@ -408,23 +406,42 @@ struct OnboardingView: View {
     var modelRow: some View {
         HStack(spacing: 10) {
             Text("Model").font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
+                .frame(width: 72, alignment: .leading)
             Group {
                 if isStatic {
                     OBFieldLook(text: state.model, mono: true).frame(width: 220)
+                } else if !state.availableModels.isEmpty {
+                    Picker("", selection: $state.model) {
+                        ForEach(state.availableModels + (state.availableModels.contains(state.model) || state.model.isEmpty ? [] : [state.model]), id: \.self) {
+                            Text($0).tag($0)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 220)
+                    .onChange(of: state.model) { _, _ in
+                        state.demoMode = false
+                        state.applyBrainSettings()
+                    }
                 } else {
-                    TextField("Model", text: $state.model).font(.system(.body, design: .monospaced))
+                    TextField(BrainLaunch.fallbackModel, text: $state.model).font(.system(.body, design: .monospaced))
                         .textFieldStyle(.roundedBorder).frame(width: 220)
-                        .onSubmit { state.applyBrainSettings() }  // as in Settings: a running brain picks it up
+                        .onSubmit {
+                            state.demoMode = false
+                            state.applyBrainSettings()
+                        }
                 }
             }
-            .obControl("Model name", hint: "The model id for \(chosen.name). The default is fine.")
+            .obControl("Model name", hint: "Model id from /models, or fallback '\(BrainLaunch.fallbackModel)'.")
+            Button(state.fetchingModels ? "…" : "Refresh") { state.fetchModels() }
+                .buttonStyle(OBSecondaryButton())
+                .disabled(state.fetchingModels)
+                .obControl("Refresh models", hint: "Fetches available models from /models")
         }
     }
 
     func saveKey() {
-        guard let account = chosen.keyAccount else { return }
-        if keyDraft.save(using: { KeychainStore.save($0, account: account) }) {
-            state.keySaved(account: account)
+        if keyDraft.save(using: { KeychainStore.save($0, account: BrainLaunch.apiKeyAccount) }) {
+            state.keySaved()
         }
     }
 
@@ -735,7 +752,7 @@ struct OnboardingView: View {
             OB.sky(scheme)
             switch flow.step {
             case .welcome: EmptyView()
-            case .model: ModelArt(selected: state.provider)
+            case .model: ModelArt(demoMode: state.demoMode)
             case .share: ShareArt(recipients: state.shownRecipients, privateApp: state.captureMode == .app ? (state.sharedApp ?? "One app") : nil)
             case .permissions: PermissionsArt(granted: [axGranted, screenGranted, micGranted])
             case .voice: VoiceArt()

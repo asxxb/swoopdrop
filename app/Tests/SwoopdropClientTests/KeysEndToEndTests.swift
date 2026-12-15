@@ -90,17 +90,17 @@ import Testing
         let jpeg = try fixtureJPEG()
 
         // 1. Keyless demo, as a new user's first dry run.
-        let demo = BrainProcessTests().ensure(b, port: port, spec: BrainLaunch.spec(provider: "Demo", model: ""),
-                                              keys: { KeychainStore.keys(for: BrainLaunch.brainKeyAccounts(provider: "Demo")) })
+        let demo = BrainProcessTests().ensure(b, port: port, spec: BrainLaunch.spec(model: "", demo: true),
+                                              keys: { KeychainStore.keys(for: [BrainLaunch.apiKeyAccount]) })
         #expect(demo == .started, "log: \(b.logTail())")
         let demoOut = try dryRun(port: port, text: "show me a dry run", jpeg: jpeg)
         #expect(demoOut.contains("'state': 'done'"), "demo client: \(demoOut.suffix(1500))")
 
         // 2. The user pastes a key (Onboarding/Settings: KeychainStore.save, then brainSettingsChanged).
-        #expect(KeychainStore.save(key, account: "OPENAI_COMPATIBLE_API_KEY"))
-        let spec = BrainLaunch.spec(provider: "OpenAI-compatible", model: "")
+        #expect(KeychainStore.save(key, account: BrainLaunch.apiKeyAccount))
+        let spec = BrainLaunch.spec(model: "")
         let real = BrainProcessTests().ensure(b, port: port, spec: spec,
-                                              keys: { KeychainStore.keys(for: BrainLaunch.brainKeyAccounts(provider: "OpenAI-compatible")) })
+                                              keys: { KeychainStore.keys(for: [BrainLaunch.apiKeyAccount]) })
         #expect(real == .started && b.spec == spec, "log: \(b.logTail())")
         #expect(b.logTail().contains("uses OPENAI_COMPATIBLE_API_KEY, from Swoopdrop.app (Keychain)"), "log: \(b.logTail())")
         let realOut = try dryRun(port: port, text: "Find the blue Search button and say what it does. Dry run: change nothing.", jpeg: jpeg)

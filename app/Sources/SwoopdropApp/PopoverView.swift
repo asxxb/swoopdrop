@@ -87,8 +87,8 @@ struct PopoverView: View {
             .accessibilityElement(children: .combine)
             HStack(spacing: 10) {
                 Button(offer.title) { if !state.acceptModelOffer() { openSettings() } }.buttonStyle(PrimaryButton())
-                if offer.provider != nil {
-                    Button("Other models") { openSettings() }.buttonStyle(LinkButton())
+                if offer.canSwitchToConfigured {
+                    Button("Settings") { openSettings() }.buttonStyle(LinkButton())
                 }
             }
         }
@@ -199,8 +199,8 @@ struct PopoverView: View {
     var mode: some View {
         VStack(alignment: .leading, spacing: 7) {
             ModeSegments(mode: $state.mode, driveAllowed: state.driveConsent)
-            Text(BrainLaunch.provider(named: state.provider).scripted && state.mode != .guide
-                 ? "The Demo model always runs as a dry run (or Guide): it plans and clicks nothing."
+            Text(state.demoMode && state.mode != .guide
+                 ? "Demo mode always runs as a dry run (or Guide): it plans and clicks nothing."
                  : state.mode.note).font(T.callout).foregroundStyle(P.ink2)
                 .animation(Theme.Motion.snappy, value: state.mode)
         }

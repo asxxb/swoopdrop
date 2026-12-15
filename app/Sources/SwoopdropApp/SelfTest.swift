@@ -51,7 +51,7 @@ enum SelfTest {
         // Onboarding, model page: pick the Demo model as the button does.
         let w = window(OnboardingView(state: state, flow: .walked(to: .model)))
         state.useDemoModel()
-        result["provider"] = state.provider
+        result["demo_mode"] = state.demoMode
         result["provider_spec"] = state.providerSpec
         var disclosureRequests = 0
         state.showDisclosure = { disclosureRequests += 1 }

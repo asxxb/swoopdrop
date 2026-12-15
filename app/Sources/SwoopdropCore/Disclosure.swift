@@ -4,57 +4,6 @@ import Foundation
 /// the wording is tested and the same in onboarding, the popover and the
 /// menu bar.
 public enum Disclosure {
-    /// The recipient for a brain vendor prefix; nil when nothing leaves the Mac.
-    public static func company(vendor: String) -> String? {
-        switch vendor.lowercased() {
-        case "openai-compatible": return "OpenAI-compatible server"
-        default: return nil
-        }
-    }
-
-    /// The company behind a routed model id (`google/gemini-3.1-flash-lite`
-    /// on OpenRouter -> Google); nil when the prefix is unknown.
-    public static func modelCompany(_ model: String) -> String? {
-        guard let prefix = model.split(separator: "/").first, model.contains("/") else { return nil }
-        switch prefix.lowercased() {
-        case "google": return "Google"
-        case "openai": return "OpenAI"
-        case "anthropic": return "Anthropic"
-        case "meta-llama", "meta": return "Meta"
-        case "mistralai", "mistral": return "Mistral"
-        case "qwen": return "Alibaba Cloud"
-        case "x-ai", "xai": return "xAI"
-        case "deepseek": return "DeepSeek"
-        case "moonshotai": return "Moonshot AI"
-        case "z-ai": return "Zhipu AI"
-        case "amazon": return "Amazon"
-        case "microsoft": return "Microsoft"
-        case "cohere": return "Cohere"
-        default: return nil
-        }
-    }
-
-    /// The planner's recipient as people read it: "OpenAI", or for a router
-    /// that passes the request on, "OpenRouter (Google model)".
-    public static func plannerName(provider: String, model: String?) -> String? {
-        guard let company = company(vendor: BrainLaunch.provider(named: provider).vendor) else { return nil }
-        guard let model, let routed = modelCompany(model), routed != company else { return company }
-        return "\(company) (\(routed) model)"
-    }
-
-    /// Who receives data while Swoopdrop runs: the planner's endpoint (when
-    /// remote) and the speech-to-text endpoint when an API key is saved and
-    /// voice is not running locally on this Mac.
-    public static func recipients(provider: String, model: String? = nil, apiKey: Bool,
-                                  localBaseURL: String? = nil, voiceLocal: Bool = false) -> [String] {
-        var out: [String] = []
-        func add(_ name: String?) { if let name, !out.contains(name) { out.append(name) } }
-        add(plannerName(provider: provider, model: model))
-        if BrainLaunch.provider(named: provider).vendor == "ollama" { add(localServer(baseURL: localBaseURL)) }
-        if apiKey && !voiceLocal { add("OpenAI-compatible server") }
-        return out
-    }
-
     /// True for localhost and loopback addresses (127.0.0.0/8, ::1), the same
     /// rule the brain uses; any other name may resolve off this Mac.
     public static func isLoopback(host: String) -> Bool {
@@ -64,35 +13,26 @@ public enum Disclosure {
         return parts.count == 4 && parts[0] == "127" && parts.allSatisfy { UInt8($0) != nil }
     }
 
-    /// The Local model's server when it is not on this Mac ("the Ollama
-    /// server at gpu-box.lan"); nil for the default or a loopback address.
-    public static func localServer(baseURL: String?) -> String? {
-        guard let raw = baseURL?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
-        guard let host = URL(string: raw)?.host, !host.isEmpty else { return "the Ollama server at \(raw)" }
-        return isLoopback(host: host) ? nil : "the Ollama server at \(host)"
+    /// The host receiving data for a configured base URL, or nil when it stays
+    /// on this Mac (empty defaults to localhost, or any loopback address).
+    public static func endpointRecipient(baseURL: String?) -> String? {
+        let raw = baseURL?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let target = raw.isEmpty ? BrainLaunch.defaultBaseURL : raw
+        guard let host = URL(string: target)?.host, !host.isEmpty else { return target }
+        return isLoopback(host: host) ? nil : host
     }
 
-    /// The Ollama base URL the brain the app starts will use: the
-    /// SWOOPDROP_OLLAMA_BASE_URL variable, else `ollama` under
-    /// `[base_urls]` (or `base_urls.ollama`) in the brain's config file.
-    public static func ollamaBaseURL(env: [String: String], configText: String?) -> String? {
-        if let v = env["SWOOPDROP_OLLAMA_BASE_URL"], !v.isEmpty { return v }
-        guard let text = configText else { return nil }
-        var section = ""
-        for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
-            let line = raw.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
-            let t = line.trimmingCharacters(in: .whitespaces)
-            if t.hasPrefix("[") { section = t.trimmingCharacters(in: CharacterSet(charactersIn: "[] ")); continue }
-            guard let eq = t.firstIndex(of: "=") else { continue }
-            let key = t[..<eq].trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "\"", with: "")
-            let value = t[t.index(after: eq)...].trimmingCharacters(in: .whitespaces)
-                .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
-            if (section == "base_urls" && key == "ollama") || (section.isEmpty && key == "base_urls.ollama") { return value }
-        }
-        return nil
+    /// Who receives data while Swoopdrop runs: the configured endpoint when
+    /// remote (either for the planner when not in Demo mode, or for speech-to-text
+    /// when voice is not running locally on this Mac).
+    public static func recipients(baseURL: String = BrainLaunch.defaultBaseURL, demo: Bool = false,
+                                  voiceLocal: Bool = false) -> [String] {
+        guard !demo || !voiceLocal else { return [] }
+        guard let host = endpointRecipient(baseURL: baseURL) else { return [] }
+        return [host]
     }
 
-    /// "OpenAI", "OpenAI and Google", "OpenRouter, Google and OpenAI".
+    /// "Server A", "Server A and Server B", "A, B and C".
     public static func list(_ names: [String]) -> String {
         switch names.count {
         case 0: return ""
@@ -123,32 +63,25 @@ public enum Disclosure {
     public static let memoryLocal = "Memory is on: your recent tasks and stated preferences stay on this Mac in ~/.swoopdrop."
 
     /// The first-run screen for the current setup.
-    public static func firstRun(provider: String, model: String?,
-                                apiKey: Bool, localBaseURL: String? = nil, voiceLocal: Bool = false,
+    public static func firstRun(baseURL: String, demo: Bool = false, voiceLocal: Bool = false,
                                 memoryOn: Bool = false) -> String {
-        firstRun(recipients: recipients(provider: provider, model: model,
-                                        apiKey: apiKey, localBaseURL: localBaseURL, voiceLocal: voiceLocal),
+        firstRun(recipients: recipients(baseURL: baseURL, demo: demo, voiceLocal: voiceLocal),
                  voiceLocal: voiceLocal, memoryOn: memoryOn)
     }
 
-    /// What the user agreed to: the set of companies named in the disclosure
-    /// they accepted (nil before the first acceptance). Turning Live on or
-    /// switching the model can add a company; nothing goes to it until the
-    /// user accepts a disclosure that names it.
+    /// What the user agreed to: the set of hosts named in the disclosure
+    /// they accepted (nil before the first acceptance).
     public struct Consent: Equatable, Sendable {
         public private(set) var accepted: Set<String>?
 
         public init(accepted: Set<String>? = nil) { self.accepted = accepted }
 
-        /// Companies in `recipients` not accepted yet (all of them before the
-        /// first acceptance), in the order given.
+        /// Recipients not accepted yet (all of them before first acceptance), in the order given.
         public func unaccepted(_ recipients: [String]) -> [String] {
             recipients.filter { !(accepted ?? []).contains($0) }
         }
 
-        /// True when the disclosure was accepted once and covers everyone in
-        /// `recipients`. An empty list (everything stays on this Mac) still
-        /// needs the first acceptance.
+        /// True when the disclosure was accepted once and covers everyone in `recipients`.
         public func covers(_ recipients: [String]) -> Bool {
             accepted != nil && unaccepted(recipients).isEmpty
         }
@@ -161,9 +94,6 @@ public enum Disclosure {
         /// The stored form (sorted names), nil before the first acceptance.
         public var stored: [String]? { accepted.map { $0.sorted() } }
 
-        /// From UserDefaults. `legacyAccepted` is the old plain flag: an
-        /// install that accepted before the set existed agreed to what that
-        /// screen named, `legacyRecipients`.
         public static func load(stored: [String]?, legacyAccepted: Bool, legacyRecipients: () -> [String]) -> Consent {
             if let stored { return Consent(accepted: Set(stored)) }
             return legacyAccepted ? Consent(accepted: Set(legacyRecipients())) : Consent()
@@ -178,10 +108,6 @@ public enum Disclosure {
     /// The line under it, next to the Private mode link.
     public static let privateModeHint = "Private mode sends only the windows of one app you pick."
 
-    /// The menu-bar line. While Swoopdrop works on something (a task, push to
-    /// talk, Live): "Screen → OpenAI", "Safari → OpenAI, Google". While idle
-    /// frames stay with the brain on this Mac until you ask: "Shared with
-    /// OpenAI when you ask".
     public static func menuBarTitle(capture: CaptureMode, targetApp: String?, recipients: [String], active: Bool = true) -> String {
         let app = targetApp.flatMap { $0.isEmpty ? nil : $0 }
         if capture == .app && app == nil { return "Private: no app picked" }
@@ -190,8 +116,6 @@ public enum Disclosure {
         return "\(capture == .screen ? "Screen" : app ?? "") → \(recipients.joined(separator: ", "))"
     }
 
-    /// The indicator sentence (tooltip, popover, Settings): what is sent, and
-    /// to whom; while idle, that it is shared only when you ask.
     public static func indicator(capture: CaptureMode, targetApp: String?, recipients: [String], active: Bool = true,
                                  voiceLocal: Bool = false) -> String {
         let stays = voiceLocal ? voiceStays : ""

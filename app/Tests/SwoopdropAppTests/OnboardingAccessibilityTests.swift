@@ -44,8 +44,9 @@ func onboardingState() -> AppState {
     store.removePersistentDomain(forName: suite)
     let s = AppState(store: store)
     s.keyIsSaved = { _ in false }
-    s.provider = "OpenAI-compatible"
-    s.model = "default"
+    s.baseURL = "https://api.example.com/v1"
+    s.model = BrainLaunch.fallbackModel
+    s.demoMode = false
     s.captureMode = .screen
     s.voiceOn = true
     s.consent = Disclosure.Consent(accepted: Set(s.recipients))
@@ -71,8 +72,8 @@ func spoken(_ step: OnboardingStep, _ state: AppState) async -> [OBAccessibility
 /// What each screen must give VoiceOver, controls and text.
 let expectedLabels: [OnboardingStep: [String]] = [
     .welcome: ["Swoopdrop", "Get started"],
-    .model: ["Step 1 of 6: Model", "Pick your model", "OpenAI-compatible", "Fully local",
-             "OpenAI-compatible API key", "Save key", "Model name", "Just looking? Use the Demo model", "Back", "Skip", "Continue"],
+    .model: ["Step 1 of 6: Model", "Pick your model", "Base URL", "API key", "Save key",
+             "Model name", "Refresh models", "Just looking? Use the Demo model", "Back", "Skip", "Continue"],
     .share: ["Step 2 of 6: What is sent", "What is sent, and to whom", "Swoopdrop sends your screen",
              "Share: Whole screen", "Share: Private mode: one app", "Back", "I understand"],
     .permissions: ["Let Swoopdrop see, hear and act", "Accessibility: ", "Screen Recording: ", "Microphone: ", "Back", "Continue"],

@@ -4,43 +4,47 @@ import Testing
 
 @Suite struct BrainLaunchTests {
     static let fake = "sk-or-v1-" + String(repeating: "x", count: 16)  // synthetic, built at runtime
-    @Test func providerSpecUsesModelOrDefault() {
-        #expect(BrainLaunch.spec(provider: "OpenAI-compatible", model: "gpt-4o") == "openai-compatible:gpt-4o")
-        #expect(BrainLaunch.spec(provider: "OpenAI-compatible", model: "  ") == "openai-compatible:default")
-        #expect(BrainLaunch.spec(provider: "Local", model: "llava") == "ollama:llava")
-        #expect(BrainLaunch.spec(provider: "Demo", model: "") == "fake:demo")
-        #expect(BrainLaunch.keyAccounts == ["OPENAI_COMPATIBLE_API_KEY"])
-        #expect(BrainLaunch.provider(named: "Demo").keyAccount == nil)
+    @Test func specAndModelsHelpersWorkWithFallback() throws {
+        #expect(BrainLaunch.apiKeyAccount == "OPENAI_COMPATIBLE_API_KEY")
+        #expect(BrainLaunch.spec(model: "gpt-4o") == "openai-compatible:gpt-4o")
+        #expect(BrainLaunch.spec(model: "  ") == "openai-compatible:default")
+        #expect(BrainLaunch.spec(model: "gpt-4o", demo: true) == "fake:demo")
+        #expect(BrainLaunch.normalizedBaseURL("  http://127.0.0.1:11434/v1/ ") == "http://127.0.0.1:11434/v1")
+        #expect(BrainLaunch.normalizedBaseURL("") == BrainLaunch.defaultBaseURL)
+        #expect(BrainLaunch.modelsURL(baseURL: "https://api.example.com/v1/")?.absoluteString == "https://api.example.com/v1/models")
+        #expect(BrainLaunch.modelsURL(baseURL: "https://user:pass@api.example.com/v1") == nil)
+        let data = Data(#"{"data":[{"id":"gpt-4o"},{"id":" gpt-4o-mini "},{"id":"gpt-4o"},{"id":""}]}"#.utf8)
+        let parsed = BrainLaunch.parseModelsPayload(data)
+        #expect(parsed == ["gpt-4o", "gpt-4o-mini"])
+        #expect(BrainLaunch.resolvedModel("", fetched: parsed) == "gpt-4o")
+        #expect(BrainLaunch.resolvedModel("", fetched: []) == BrainLaunch.fallbackModel)
+        #expect(BrainLaunch.resolvedModel("custom", fetched: parsed) == "custom")
     }
 
-    @Test func brainGetsTheCompatibleKey() {
-        #expect(BrainLaunch.brainKeyAccounts(provider: "OpenAI-compatible") == ["OPENAI_COMPATIBLE_API_KEY"])
-        #expect(BrainLaunch.brainKeyAccounts(provider: "Demo") == ["OPENAI_COMPATIBLE_API_KEY"])
-        #expect(BrainLaunch.brainKeyAccounts(provider: "Local") == ["OPENAI_COMPATIBLE_API_KEY"])
-    }
-
-    @Test func childEnvironmentCarriesKeysAndOnlyTheirNames() {
+    @Test func childEnvironmentCarriesKeysAndBaseURL() {
         let env = BrainLaunch.childEnvironment(base: ["PATH": "/usr/bin", "OPENAI_API_KEY": "inherited"],
-                                               keys: ["OPENROUTER_API_KEY": Self.fake, "OPENAI_API_KEY": ""])
+                                               keys: ["OPENROUTER_API_KEY": Self.fake, "OPENAI_API_KEY": ""],
+                                               baseURL: "https://api.example.com/v1/")
         #expect(env["OPENROUTER_API_KEY"] == Self.fake)
         #expect(env["OPENAI_API_KEY"] == "inherited")  // an empty Keychain value never blanks the environment
         #expect(env["SWOOPDROP_APP_KEYS"] == "OPENROUTER_API_KEY")
+        #expect(env["SWOOPDROP_OPENAI_COMPATIBLE_BASE_URL"] == "https://api.example.com/v1")
         #expect(env["SWOOPDROP_EXIT_WITH_APP"] == "1" && env["PYTHONUNBUFFERED"] == "1" && env["PATH"] == "/usr/bin")
         #expect(BrainLaunch.childEnvironment(base: [:], keys: [:])["SWOOPDROP_APP_KEYS"] == "")
     }
 
-    @Test func keyFingerprintChangesWithTheKey() {
-        let a = BrainLaunch.fingerprint(["OPENROUTER_API_KEY": "one"])
-        #expect(a == BrainLaunch.fingerprint(["OPENROUTER_API_KEY": "one", "OPENAI_API_KEY": ""]))
-        #expect(a != BrainLaunch.fingerprint(["OPENROUTER_API_KEY": "two"]))
+    @Test func keyFingerprintChangesWithKeyOrBaseURL() {
+        let a = BrainLaunch.fingerprint(["OPENAI_COMPATIBLE_API_KEY": "one"], baseURL: "http://localhost:8000/v1")
+        #expect(a == BrainLaunch.fingerprint(["OPENAI_COMPATIBLE_API_KEY": "one", "OTHER": ""], baseURL: "http://localhost:8000/v1/"))
+        #expect(a != BrainLaunch.fingerprint(["OPENAI_COMPATIBLE_API_KEY": "two"], baseURL: "http://localhost:8000/v1"))
+        #expect(a != BrainLaunch.fingerprint(["OPENAI_COMPATIBLE_API_KEY": "one"], baseURL: "http://localhost:11434/v1"))
         #expect(a != BrainLaunch.fingerprint([:]))
     }
 
     @Test func externalBrainNoteSaysKeysStayInTheApp() {
-        let n = BrainLaunch.externalBrainNote(brainURL: "ws://127.0.0.1:8765/v1/session", provider: "OpenAI-compatible", keySaved: true)
+        let n = BrainLaunch.externalBrainNote(brainURL: "ws://127.0.0.1:8765/v1/session", keySaved: true)
         #expect(n.contains("already running") && n.contains("started outside the app") && n.contains("OPENAI_COMPATIBLE_API_KEY"))
-        #expect(!BrainLaunch.externalBrainNote(brainURL: "u", provider: "OpenAI-compatible", keySaved: false).contains("outside the app"))
-        #expect(!BrainLaunch.externalBrainNote(brainURL: "u", provider: "Demo", keySaved: true).contains("key"))
+        #expect(!BrainLaunch.externalBrainNote(brainURL: "u", keySaved: false).contains("outside the app"))
     }
 
     @Test func redactScrubsKeysAndTokenShapes() {
@@ -50,22 +54,18 @@ import Testing
         #expect(t.contains("Bearer [redacted]") && t.contains("alt=sse") && t.hasPrefix("bad "))
     }
 
-    @Test func demoModelAlwaysGetsADryRun() {
-        // Demo picked with Drive allowed: the scripted click and typing must stay a dry run
-        // (or Guide, which never acts and refuses those lines in the executor).
+    @Test func demoModeAlwaysGetsADryRun() {
         for requested in InputMode.allCases {
             for consent in [false, true] {
-                #expect(BrainLaunch.effectiveMode(requested: requested, provider: "Demo", driveConsent: consent)
+                #expect(BrainLaunch.effectiveMode(requested: requested, demo: true, driveConsent: consent)
                         == (requested == .guide ? .guide : .dryRun))
             }
         }
-        #expect(BrainLaunch.provider(named: "Demo").scripted)
-        #expect(BrainLaunch.providers.filter(\.scripted).map(\.name) == ["Demo"])
-        // Real models keep the requested mode; Drive still needs consent.
-        #expect(BrainLaunch.effectiveMode(requested: .drive, provider: "OpenAI-compatible", driveConsent: true) == .drive)
-        #expect(BrainLaunch.effectiveMode(requested: .drive, provider: "OpenAI-compatible", driveConsent: false) == .background)
-        #expect(BrainLaunch.effectiveMode(requested: .background, provider: "Local", driveConsent: false) == .background)
-        #expect(BrainLaunch.effectiveMode(requested: .dryRun, provider: "Local", driveConsent: true) == .dryRun)
+        // Real endpoints keep the requested mode; Drive still needs consent.
+        #expect(BrainLaunch.effectiveMode(requested: .drive, demo: false, driveConsent: true) == .drive)
+        #expect(BrainLaunch.effectiveMode(requested: .drive, demo: false, driveConsent: false) == .background)
+        #expect(BrainLaunch.effectiveMode(requested: .background, demo: false, driveConsent: false) == .background)
+        #expect(BrainLaunch.effectiveMode(requested: .dryRun, demo: false, driveConsent: true) == .dryRun)
     }
 
     @Test func onlyLocalURLsAreStarted() {

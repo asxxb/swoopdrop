@@ -133,8 +133,12 @@ final class AppState: ObservableObject {
         }
     }
     @Published var brainURL: String { didSet { defaults.set(brainURL, forKey: "brainURL") } }
-    @Published var provider: String { didSet { defaults.set(provider, forKey: "provider") } }
+    @Published var baseURL: String { didSet { defaults.set(baseURL, forKey: "baseURL") } }
     @Published var model: String { didSet { defaults.set(model, forKey: "model") } }
+    @Published var demoMode: Bool { didSet { defaults.set(demoMode, forKey: "demoMode") } }
+    @Published var availableModels: [String] = []
+    @Published var modelsStatus: String?
+    @Published var fetchingModels = false
     @Published var driveConsent: Bool { didSet { defaults.set(driveConsent, forKey: "driveConsent"); if !driveConsent && mode == .drive { mode = .background } } }
     /// Ask before sending, deleting, paying or entering credentials (default
     /// on). Off: Swoopdrop never asks. Sent to the brain in session.create.
@@ -330,10 +334,9 @@ final class AppState: ObservableObject {
         }
         mode = InputMode(rawValue: d.string(forKey: "mode") ?? "") ?? .background
         brainURL = d.string(forKey: "brainURL") ?? Swoopdrop.defaultBrainURL
-        let storedProvider = d.string(forKey: "provider") ?? "OpenAI-compatible"
-        let chosen = BrainLaunch.provider(named: storedProvider)
-        provider = chosen.name
-        model = d.string(forKey: "model") ?? chosen.defaultModel
+        demoMode = d.object(forKey: "demoMode") as? Bool ?? (d.string(forKey: "provider") == "Demo")
+        baseURL = d.string(forKey: "baseURL") ?? BrainLaunch.defaultBaseURL
+        model = d.string(forKey: "model") ?? BrainLaunch.fallbackModel
         driveConsent = d.bool(forKey: "driveConsent")
         confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true
         let storedCountdown = d.object(forKey: "countdown") as? Int ?? 3
@@ -381,7 +384,7 @@ final class AppState: ObservableObject {
             UserDefaults(suiteName: "com.apple.HIToolbox")?.array(forKey: "AppleEnabledInputSources") as? [[String: Any]])
     }
 
-    var providerSpec: String { BrainLaunch.spec(provider: provider, model: model) }
+    var providerSpec: String { BrainLaunch.spec(model: model, demo: demoMode) }
 
     /// Voice flags for the brain we start (a brain someone else runs keeps its own).
     var brainArguments: [String] { BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage).serveArguments }
@@ -403,20 +406,9 @@ final class AppState: ObservableObject {
 
     // MARK: - What leaves the Mac
 
-    /// Who receives data: the model's server, and speech-to-text when an API
-    /// key is saved and voice is not running locally.
+    /// Who receives data: the configured endpoint when remote.
     var recipients: [String] {
-        Disclosure.recipients(provider: provider, model: model,
-                              apiKey: KeychainStore.has(account: "OPENAI_COMPATIBLE_API_KEY"),
-                              localBaseURL: localBaseURL,
-                              voiceLocal: voiceStaysLocal)
-    }
-
-    /// Where the Local (Ollama) model runs, as the brain will read it.
-    var localBaseURL: String? {
-        let config = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/swoopdrop/config.toml")
-        return Disclosure.ollamaBaseURL(env: ProcessInfo.processInfo.environment,
-                                        configText: try? String(contentsOf: config, encoding: .utf8))
+        Disclosure.recipients(baseURL: baseURL, demo: demoMode, voiceLocal: voiceStaysLocal)
     }
 
     var disclosureText: String {
@@ -473,26 +465,21 @@ final class AppState: ObservableObject {
 
     /// What the session gets: Demo forces dry run whatever the mode switch says.
     var effectiveMode: InputMode {
-        BrainLaunch.effectiveMode(requested: forcedMode ?? mode, provider: provider, driveConsent: driveConsent)
+        BrainLaunch.effectiveMode(requested: forcedMode ?? mode, demo: demoMode, driveConsent: driveConsent)
     }
 
-    /// Keychain accounts handed to the brain we start.
-    var keyAccountsForBrain: [String] {
-        BrainLaunch.brainKeyAccounts(provider: provider)
-    }
+    /// Single Keychain account handed to the brain for both planner and STT.
+    var keyAccountsForBrain: [String] { [BrainLaunch.apiKeyAccount] }
 
     /// What to say when the app uses a brain it did not start.
     var externalBrainNote: String {
-        let account = BrainLaunch.provider(named: provider).keyAccount
-        return BrainLaunch.externalBrainNote(brainURL: brainURL, provider: provider,
-                                             keySaved: account.map { KeychainStore.has(account: $0) } ?? false)
+        BrainLaunch.externalBrainNote(brainURL: brainURL, keySaved: keyIsSaved(BrainLaunch.apiKeyAccount))
     }
 
-    /// Plain-words check before a real run: does the picked provider have a key?
+    /// Plain-words check before a real run: does a remote endpoint have a key?
     var missingKey: String? {
-        let p = BrainLaunch.provider(named: provider)
-        guard let account = p.keyAccount, !KeychainStore.has(account: account) else { return nil }
-        return "\(p.name) needs a key. Paste it in Settings > Models."
+        guard !demoMode, ModelChoice.needsRealModel(demo: false, baseURL: baseURL, keySaved: keyIsSaved) else { return nil }
+        return "\(Disclosure.endpointRecipient(baseURL: baseURL) ?? "This endpoint") needs an API key. Paste it in Settings > Models."
     }
 
     var current: TaskRecord? { tasks.first { $0.state == "active" } }
@@ -532,8 +519,8 @@ final class AppState: ObservableObject {
         brainNote = brain.running ? nil : "Starting the brain"
         let accounts = keyAccountsForBrain
         let read = brainKeys
-        brain.ensure(brainURL: url.absoluteString, providerSpec: providerSpec, arguments: brainArguments,
-                     keys: { read(accounts) }) { [weak self] outcome in
+        brain.ensure(brainURL: url.absoluteString, providerSpec: providerSpec, baseURL: demoMode ? nil : baseURL,
+                     arguments: brainArguments, keys: { read(accounts) }) { [weak self] outcome in
             // A newer connect() owns the session now; this completion is stale.
             guard let self, self.connectionAttempt == attempt else { return }
             if case .failed = outcome { self.brainHealth(false) } else if outcome == .started { self.brainHealth(true) }
@@ -570,38 +557,96 @@ final class AppState: ObservableObject {
     /// Applies a provider or model change; replaced in tests to count calls.
     lazy var applyBrainSettings: () -> Void = { [unowned self] in self.brainSettingsChanged() }
 
-    /// Onboarding's model cards.
-    func chooseModel(_ name: String) {
-        guard provider != name else { return }
-        if name == "Demo" {
-            useDemoModel()
-        } else {
-            provider = name
-            model = BrainLaunch.provider(named: name).defaultModel
+    var modelsFetch: (URLRequest) async throws -> (Data, URLResponse) = { req in
+        try await URLSession.shared.data(for: req)
+    }
+
+    /// Fetch the model list from `<baseURL>/models`, falling back to `BrainLaunch.fallbackModel`.
+    func fetchModels() {
+        guard let url = BrainLaunch.modelsURL(baseURL: baseURL) else {
+            availableModels = []
+            modelsStatus = "Invalid base URL; using fallback model '\(BrainLaunch.fallbackModel)'."
+            if model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { model = BrainLaunch.fallbackModel }
+            return
         }
-        applyBrainSettings()
+        fetchingModels = true
+        modelsStatus = nil
+        var req = URLRequest(url: url, timeoutInterval: 8)
+        req.httpMethod = "GET"
+        if let key = KeychainStore.read(account: BrainLaunch.apiKeyAccount), !key.isEmpty {
+            req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        }
+        let fetcher = modelsFetch
+        Task.detached { [weak self] in
+            do {
+                let (data, resp) = try await fetcher(req)
+                let status = (resp as? HTTPURLResponse)?.statusCode ?? 200
+                let list = (200..<300).contains(status) ? BrainLaunch.parseModelsPayload(data) : []
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.fetchingModels = false
+                    self.availableModels = list
+                    if !(200..<300).contains(status) {
+                        self.modelsStatus = "/models returned HTTP \(status); using fallback '\(BrainLaunch.fallbackModel)'."
+                    } else if list.isEmpty {
+                        self.modelsStatus = "No models returned; using fallback '\(BrainLaunch.fallbackModel)'."
+                    } else {
+                        self.modelsStatus = nil
+                    }
+                    if self.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (self.model == BrainLaunch.fallbackModel && !list.isEmpty) {
+                        self.model = list.first ?? BrainLaunch.fallbackModel
+                    }
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.fetchingModels = false
+                    self.availableModels = []
+                    self.modelsStatus = "Could not fetch /models; using fallback '\(BrainLaunch.fallbackModel)'."
+                    if self.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        self.model = BrainLaunch.fallbackModel
+                    }
+                }
+            }
+        }
+    }
+
+    /// Leave Demo mode and apply configured endpoint settings.
+    func useConfiguredModel() {
+        if demoMode {
+            demoMode = false
+            if model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model == "demo" {
+                model = availableModels.first ?? BrainLaunch.fallbackModel
+            }
+            applyBrainSettings()
+        }
     }
 
     var modelOffer: ModelChoice.Offer? {
-        ModelChoice.offer(provider: provider, keySaved: keyIsSaved)
+        ModelChoice.offer(demo: demoMode, baseURL: baseURL, keySaved: keyIsSaved)
     }
 
     @discardableResult
     func acceptModelOffer() -> Bool {
-        guard let name = modelOffer?.provider else { return false }
-        provider = name
-        model = BrainLaunch.provider(named: name).defaultModel
+        guard modelOffer?.canSwitchToConfigured == true else { return false }
+        demoMode = false
+        if model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model == "demo" {
+            model = availableModels.first ?? BrainLaunch.fallbackModel
+        }
         brainSettingsChanged()
         if session == nil { connect() }
         return true
     }
 
-    func keySaved(account: String) {
+    func keySaved() {
         AppState.keyPresence.clear()
-        if let name = ModelChoice.providerAfterSavingKey(current: provider, account: account) {
-            provider = name
-            model = BrainLaunch.provider(named: name).defaultModel
+        if demoMode {
+            demoMode = false
+            if model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model == "demo" {
+                model = availableModels.first ?? BrainLaunch.fallbackModel
+            }
         }
+        fetchModels()
         brainSettingsChanged()
     }
 
@@ -698,8 +743,7 @@ final class AppState: ObservableObject {
 
     /// Onboarding's "Use the Demo model": the scripted model, no key, no network.
     func useDemoModel() {
-        provider = "Demo"
-        model = BrainLaunch.provider(named: "Demo").defaultModel
+        demoMode = true
     }
 
     /// A safe first run: a dry-run session (nothing is posted to any app) with

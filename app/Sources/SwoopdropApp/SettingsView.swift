@@ -160,21 +160,8 @@ struct SettingsView: View {
             Toggle(isOn: $state.autoStartBrain) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Start the brain automatically")
-                    Text("When nothing answers at a local brain URL, Swoopdrop starts one with your model and keys.")
+                    Text("When nothing answers at a local brain URL, Swoopdrop starts one with your model and key.")
                         .font(T.callout).foregroundStyle(P.ink2)
-                }
-            }
-            LabeledContent("Provider and model") {
-                HStack {
-                    Picker("", selection: Binding(get: { state.provider }, set: { name in
-                        state.provider = name
-                        state.model = BrainLaunch.provider(named: name).defaultModel
-                        state.brainSettingsChanged()
-                    })) {
-                        ForEach(BrainLaunch.providers, id: \.name) { Text($0.name).tag($0.name) }
-                    }.labelsHidden().frame(width: 110)
-                    TextField("", text: $state.model).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 130)
-                        .onSubmit { state.brainSettingsChanged() }
                 }
             }
         }
@@ -196,37 +183,96 @@ struct SettingsView: View {
     }
 
     @State var keyDraft = KeychainDraft()
-    @State var keyAccount = "OPENAI_COMPATIBLE_API_KEY"
+
+    private var modelChoices: [String] {
+        var list = state.availableModels
+        let current = state.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !current.isEmpty && !list.contains(current) { list.append(current) }
+        if !list.contains(BrainLaunch.fallbackModel) { list.append(BrainLaunch.fallbackModel) }
+        return list
+    }
 
     var models: some View {
         Form {
             brainSection
-            Section(header: FormHeader("API keys")) {
-                Picker("Key", selection: $keyAccount) {
-                    ForEach(BrainLaunch.keyAccounts, id: \.self) { Text($0).font(T.mono) }
+            Section(header: FormHeader("Model endpoint")) {
+                LabeledContent("Base URL") {
+                    TextField(BrainLaunch.defaultBaseURL, text: $state.baseURL)
+                        .font(T.mono).textFieldStyle(.roundedBorder).frame(width: 240)
+                        .onSubmit {
+                            state.fetchModels()
+                            state.brainSettingsChanged()
+                        }
                 }
-                .onChange(of: keyAccount) { _, _ in
-                    keyDraft = KeychainDraft()
-                }
-                if KeychainStore.has(account: keyAccount) && !keyDraft.replacing {
-                    LabeledContent("Saved in Keychain") {
-                        Button("Replace") { keyDraft.beginReplacement() }
+                if KeychainStore.has(account: BrainLaunch.apiKeyAccount) && !keyDraft.replacing {
+                    LabeledContent("API key") {
+                        HStack(spacing: 8) {
+                            Text("Saved in Keychain").font(T.callout).foregroundStyle(P.ink2)
+                            Button("Replace") { keyDraft.beginReplacement() }
+                        }
                     }
                 } else {
-                    HStack {
-                        SecureField("Paste the key", text: $keyDraft.value)
-                        Button("Save") {
-                            if keyDraft.save(using: { KeychainStore.save($0, account: keyAccount) }) {
-                                state.keySaved(account: keyAccount)
-                            }
-                        }.disabled(!keyDraft.canSave)
+                    LabeledContent("API key") {
+                        HStack {
+                            SecureField("Optional for local endpoints", text: $keyDraft.value)
+                                .textFieldStyle(.roundedBorder).frame(width: 190)
+                            Button("Save") {
+                                if keyDraft.save(using: { KeychainStore.save($0, account: BrainLaunch.apiKeyAccount) }) {
+                                    state.keySaved()
+                                }
+                            }.disabled(!keyDraft.canSave)
+                        }
                     }
                 }
                 if keyDraft.saveFailed { Text("Could not save to Keychain. Try again.").foregroundStyle(.red) }
-                Text("Keys stay in your login Keychain. Swoopdrop hands the key only to the brain it starts on this Mac, as that process's environment: never over the network, never to files or logs. Saving a key or changing the model restarts that brain. A brain you start yourself, or a remote one, uses its own environment.")
+                LabeledContent("Model") {
+                    HStack(spacing: 6) {
+                        if !state.availableModels.isEmpty {
+                            Picker("", selection: Binding(get: {
+                                state.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                    ? BrainLaunch.fallbackModel : state.model
+                            }, set: { value in
+                                state.model = value
+                                state.demoMode = false
+                                state.brainSettingsChanged()
+                            })) {
+                                ForEach(modelChoices, id: \.self) { Text($0).font(T.mono).tag($0) }
+                            }.labelsHidden().frame(width: 175)
+                        } else {
+                            TextField(BrainLaunch.fallbackModel, text: $state.model)
+                                .font(T.mono).textFieldStyle(.roundedBorder).frame(width: 175)
+                                .onSubmit {
+                                    state.demoMode = false
+                                    state.brainSettingsChanged()
+                                }
+                        }
+                        Button(state.fetchingModels ? "…" : "Refresh") { state.fetchModels() }
+                            .disabled(state.fetchingModels)
+                    }
+                }
+                if !state.availableModels.isEmpty {
+                    LabeledContent("Custom model") {
+                        TextField(BrainLaunch.fallbackModel, text: $state.model)
+                            .font(T.mono).textFieldStyle(.roundedBorder).frame(width: 240)
+                            .onSubmit {
+                                state.demoMode = false
+                                state.brainSettingsChanged()
+                            }
+                    }
+                }
+                if let status = state.modelsStatus {
+                    Text(status).font(T.callout).foregroundStyle(P.ink2)
+                }
+                if state.demoMode {
+                    LabeledContent("Demo mode") {
+                        Button("Use configured model") { state.useConfiguredModel() }
+                    }
+                }
+                Text("One API key in your login Keychain (\(BrainLaunch.apiKeyAccount)) is shared by the planner and speech-to-text, and handed only to the brain Swoopdrop starts on this Mac. Model choices load from <base URL>/models with fallback '\(BrainLaunch.fallbackModel)'.")
                     .font(T.callout).foregroundStyle(P.ink2)
             }
         }
+        .onAppear { state.fetchModels() }
     }
 
     var safety: some View { Form { safetySection } }

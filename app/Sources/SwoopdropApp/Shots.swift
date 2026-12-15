@@ -31,8 +31,7 @@ enum Shots {
         switch name {
         case "popover", "popover-demo":
             if name == "popover-demo" {
-                state.provider = "Demo"
-                state.model = "demo"
+                state.demoMode = true
                 state.status = .off
                 state.tasks = []
                 state.keyIsSaved = { _ in false }
