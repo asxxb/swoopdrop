@@ -61,7 +61,7 @@ private func lines(_ widths: [CGFloat]) -> some View {
 
 struct WelcomeArt: View {
     let reduceMotion: Bool
-    @State private var float = false
+    @State private var settled = false
     var body: some View {
         ZStack {
             ForEach(0..<3) { i in
@@ -69,12 +69,12 @@ struct WelcomeArt: View {
                     .frame(width: 150 + CGFloat(i) * 70, height: 150 + CGFloat(i) * 70)
             }
             BuddyView(state: .idle).scaleEffect(3.4)
-                .offset(y: float ? -6 : 6)
+                .offset(y: settled || reduceMotion ? 0 : 10)
         }
         .offset(y: -150)
         .onAppear {
-            guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 2.4).repeatForever(autoreverses: true)) { float = true }
+            guard !reduceMotion else { settled = true; return }
+            withAnimation(.spring(response: 0.7, dampingFraction: 0.78)) { settled = true }
         }
     }
 }
