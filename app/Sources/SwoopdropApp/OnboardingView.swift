@@ -56,6 +56,7 @@ struct OnboardingView: View {
         }
         .frame(width: Self.size.width, height: Self.size.height)
         .ignoresSafeArea()
+        .background(WindowObserver { window in perms.attach(to: window) })
         .onAppear {
             perms.poll()
             mic.refresh()
@@ -64,12 +65,13 @@ struct OnboardingView: View {
             launchNote = state.loginItem.note
         }
         .onDisappear {
-            perms.stopPolling()
+            perms.detach()
             guideTask?.cancel()
             state.testVoice?.stop()
         }
         // Back from System Settings: pick up a switch turned on there.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guard perms.window?.isVisible == true else { return }
             mic.refresh()
             perms.refresh()
         }

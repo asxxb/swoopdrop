@@ -969,20 +969,78 @@ final class PermissionsModel: ObservableObject {
     @Published var screen = CGPreflightScreenCaptureAccess()
     @Published var accessibility = AXIsProcessTrusted()
     // Microphone state lives in MicrophonePermission (SwoopdropClient/Audio.swift).
+    var readScreen: () -> Bool = { CGPreflightScreenCaptureAccess() }
+    var readAccessibility: () -> Bool = { AXIsProcessTrusted() }
+    var isWindowActive: (() -> Bool)?
+    private(set) weak var window: NSWindow?
+    private var observers: [NSObjectProtocol] = []
     private var timer: Timer?
+    var isPolling: Bool { timer != nil }
+
+    private var canPoll: Bool {
+        if let check = isWindowActive { return check() }
+        guard let w = window else { return false }
+        return w.isVisible && w.isKeyWindow
+    }
+
+    func attach(to window: NSWindow?) {
+        if self.window === window {
+            syncPolling()
+            return
+        }
+        detach()
+        guard let window else { return }
+        self.window = window
+        let nc = NotificationCenter.default
+        observers = [
+            nc.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
+                self?.refresh()
+                self?.poll()
+            },
+            nc.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
+                self?.stopPolling()
+            },
+            nc.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+                self?.stopPolling()
+            },
+        ]
+        refresh()
+        syncPolling()
+    }
+
+    func detach() {
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
+        observers.removeAll()
+        window = nil
+        stopPolling()
+    }
+
+    func syncPolling() {
+        if canPoll { poll() } else { stopPolling() }
+    }
 
     func poll() {
+        guard canPoll else { stopPolling(); return }
         stopPolling()
         refresh()
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.refresh() }
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.pollTick() }
     }
+
+    private func pollTick() {
+        guard canPoll else { stopPolling(); return }
+        refresh()
+    }
+
     func stopPolling() {
         timer?.invalidate()
         timer = nil
     }
+
     func refresh() {
-        screen = CGPreflightScreenCaptureAccess()
-        accessibility = AXIsProcessTrusted()
+        let nextScreen = readScreen()
+        if nextScreen != screen { screen = nextScreen }
+        let nextAccessibility = readAccessibility()
+        if nextAccessibility != accessibility { accessibility = nextAccessibility }
     }
     static func open(_ pane: String) {
         // macOS lists an app under a privacy setting only after the app has asked for it.

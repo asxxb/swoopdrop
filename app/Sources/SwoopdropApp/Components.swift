@@ -188,3 +188,40 @@ func formatDuration(_ s: Double) -> String {
     if s < 3600 { return String(format: "%.0f min", s / 60) }
     return String(format: "%.0f h", s / 3600)
 }
+
+/// Reports the backing `NSWindow` once a SwiftUI view joins or moves between windows.
+struct WindowObserver: NSViewRepresentable {
+    let onWindow: (NSWindow?) -> Void
+
+    func makeNSView(context: Context) -> ObserverView { ObserverView(onWindow: onWindow) }
+
+    func updateNSView(_ nsView: ObserverView, context: Context) {
+        nsView.onWindow = onWindow
+        nsView.notifyWindow()
+    }
+
+    final class ObserverView: NSView {
+        var onWindow: (NSWindow?) -> Void
+        private weak var lastWindow: NSWindow?
+
+        init(onWindow: @escaping (NSWindow?) -> Void) {
+            self.onWindow = onWindow
+            super.init(frame: .zero)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            notifyWindow()
+        }
+
+        func notifyWindow() {
+            guard window !== lastWindow else { return }
+            lastWindow = window
+            let w = window
+            DispatchQueue.main.async { [onWindow] in onWindow(w) }
+        }
+    }
+}

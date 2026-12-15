@@ -23,6 +23,9 @@ struct SettingsView: View {
     @ObservedObject var state: AppState
     @State var pane: Pane? = .general
     @StateObject var mic = MicrophonePermission()
+    @StateObject var perms = PermissionsModel()
+    @State var settingsWindow: NSWindow?
+    @State var privacyVisible = false
 
     var body: some View {
         NavigationSplitView {
@@ -59,6 +62,10 @@ struct SettingsView: View {
         }
         .tint(P.canopy)
         .frame(width: 700, height: 520)
+        .background(WindowObserver { settingsWindow = $0 })
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { n in
+            if (n.object as? NSWindow) === settingsWindow { privacyVisible = false }
+        }
     }
 
     var general: some View {
@@ -306,10 +313,10 @@ struct SettingsView: View {
             }
             memorySection
             Section(header: FormHeader("Permissions")) {
-                permissionRow("Screen Recording", CGPreflightScreenCaptureAccess()) {
+                permissionRow("Screen Recording", perms.screen) {
                     PermissionsModel.open("Privacy_ScreenCapture")
                 }
-                permissionRow("Accessibility", AXIsProcessTrusted()) {
+                permissionRow("Accessibility", perms.accessibility) {
                     PermissionsModel.open("Privacy_Accessibility")
                 }
                 permissionRow("Microphone", mic.status == .authorized,
@@ -317,10 +324,17 @@ struct SettingsView: View {
                     Task { await mic.resolve { PermissionsModel.open("Privacy_Microphone") } }
                 }
                 .disabled(mic.requesting)
-                .onAppear { mic.refresh() }
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                    mic.refresh()
-                }
+            }
+            .onAppear {
+                privacyVisible = true
+                perms.refresh()
+                mic.refresh()
+            }
+            .onDisappear { privacyVisible = false }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                guard privacyVisible, settingsWindow?.isVisible != false else { return }
+                perms.refresh()
+                mic.refresh()
             }
         }
     }
