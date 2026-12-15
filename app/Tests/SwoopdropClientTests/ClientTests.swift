@@ -1,3 +1,4 @@
+import AppKit
 import ApplicationServices
 import AVFoundation
 import CoreGraphics
@@ -1076,5 +1077,55 @@ import Testing
         }
         #expect(done.count == 4)
         #expect(done.allSatisfy { $0.1.ok })
+    }
+
+    @MainActor @Test func stateTimerRunsOnlyDuringTasksAndPointerNotReadAtIdle() throws {
+        let session = ClientSession(config: SessionConfig())
+        session.startCaptureOverride = {}
+        session.stopCaptureOverride = {}
+        var frontReads = 0
+        var pointerReads = 0
+        var currentApp = "Finder"
+        session.readFrontmostApp = {
+            frontReads += 1
+            return (currentApp, 100)
+        }
+        session.readPointer = {
+            pointerReads += 1
+            return CGPoint(x: 120, y: 240)
+        }
+
+        // Session open at idle -> workspace observer registered, no timer, no pointer reads.
+        session.opened()
+        defer { session.close() }
+        #expect(session.stateObserver != nil)
+        #expect(session.stateTimer == nil)
+        #expect(frontReads == 1)
+        #expect(pointerReads == 0)
+
+        // Switching frontmost app notifies publishState without reading the pointer while idle.
+        currentApp = "Notes"
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        #expect(frontReads == 2)
+        #expect(pointerReads == 0)
+        #expect(session.stateTimer == nil)
+
+        // Starting a task runs the >= 2 s state timer and reads the pointer.
+        let thinkEnv = Envelope(type: EventType.labelUpdated, ts: 1,
+                                data: try JSONValue.from(LabelUpdated(label: "Thinking", detail: nil)))
+        session.handle(thinkEnv)
+        #expect(session.stateTimer != nil)
+        #expect((session.stateTimer?.timeInterval ?? 0) >= 2.0)
+        #expect(pointerReads == 1)
+
+        // Task ends -> stateTimer stops immediately and pointer is not read at idle again.
+        let idleEnv = Envelope(type: EventType.labelUpdated, ts: 2,
+                               data: try JSONValue.from(LabelUpdated(label: "Listening", detail: nil)))
+        session.handle(idleEnv)
+        #expect(session.stateTimer == nil)
+        currentApp = "Safari"
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        #expect(frontReads == 4)
+        #expect(pointerReads == 1)
     }
 }

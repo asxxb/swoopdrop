@@ -155,6 +155,13 @@ public final class ClientSession {
     let axWork = DispatchQueue(label: "swoopdrop.ax")
     var lastState: ClientState?
     var stateTimer: Timer?
+    var stateObserver: NSObjectProtocol?
+    var statePollInterval: TimeInterval = 2.0
+    var readFrontmostApp: () -> (name: String?, pid: pid_t?) = {
+        let a = Apps.frontmost
+        return (a?.localizedName, a?.processIdentifier)
+    }
+    var readPointer: () -> CGPoint = { Displays.pointer }
 
     /// Speaks `say` lines; nil = silent. Replaceable (tests use a fake).
     public var speaker: SpeechEngine?
@@ -271,7 +278,12 @@ public final class ClientSession {
         capturer?.stop()
         capturer = nil
         tap?.stop()
+        if let o = stateObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(o)
+            stateObserver = nil
+        }
         stateTimer?.invalidate()
+        stateTimer = nil
         blankTimer?.invalidate()
         blankTimer = nil
         frames.removeAll()
@@ -290,8 +302,35 @@ public final class ClientSession {
         }
         connection.send(Envelope(type: EventType.sessionCreate, ts: clock.now(), data: data))
         events.log("connected to brain, mode \(config.mode.rawValue)")
-        stateTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.publishState() }
+        if stateObserver == nil {
+            stateObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                self?.publishState()
+            }
+        }
+        publishState()
         if microphoneOpen { beginCaptureActivity() }
+    }
+
+    func setTaskActive(_ active: Bool) {
+        if active {
+            let becameActive = !taskActive
+            taskActive = true
+            beginCaptureActivity()
+            if stateTimer == nil {
+                let interval = max(2.0, statePollInterval)
+                stateTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+                    self?.publishState()
+                }
+            }
+            if becameActive { publishState() }
+        } else {
+            taskActive = false
+            stateTimer?.invalidate()
+            stateTimer = nil
+            endCaptureActivityIfIdle()
+        }
     }
 
     func beginCaptureActivity() {
@@ -619,11 +658,11 @@ public final class ClientSession {
     }
 
     func publishState() {
-        let front = Apps.frontmost
-        let p = Displays.pointer
+        let front = readFrontmostApp()
+        let p: CGPoint = taskActive ? readPointer() : .zero
         guard !busy else { return }
         let targetPID = config.targetApp.flatMap { t in capturer?.bound?.pid ?? ScreenCapturer.targetProcess(t)?.processIdentifier }
-        let frontName = Self.reportedFrontmost(name: front?.localizedName, pid: front?.processIdentifier,
+        let frontName = Self.reportedFrontmost(name: front.name, pid: front.pid,
                                                hasTarget: config.isPrivate, targetPID: targetPID)
         let s = ClientState(held: executor.held.names, frontmostApp: frontName, pointerX: p.x.rounded(), pointerY: p.y.rounded())
         // Only on change, and the pointer only coarsely, to keep traffic low.
@@ -652,11 +691,9 @@ public final class ClientSession {
             if let l = try? env.payload(LabelUpdated.self) {
                 if l.label == "Paused" || l.label == "Listening" {
                     halt(nack: nil)
-                    taskActive = false
-                    endCaptureActivityIfIdle()
+                    setTaskActive(false)
                 } else if l.label == "Thinking" || l.label == "Working" || l.label == "Waiting for you" {
-                    taskActive = true
-                    beginCaptureActivity()
+                    setTaskActive(true)
                 }
                 let mapped = MenuBarActivity(label: BuddyState(label: l.label), microphoneOpen: microphoneOpen).displayLabel
                 overlay?.model.setLabel(mapped.word, detail: l.detail)
@@ -667,7 +704,7 @@ public final class ClientSession {
                 if c.active {
                     beginCaptureActivity()
                 } else {
-                    taskActive = false
+                    setTaskActive(false)
                     if !microphoneOpen {
                         captureDemanded = false
                         stopCaptureIfIdle()
@@ -694,8 +731,7 @@ public final class ClientSession {
             if let t = try? env.payload(TaskUpdated.self) {
                 if t.state == "done", overlay?.model.state != .error { overlay?.model.set(state: .done) }
                 if t.state == "done" || t.state == "stopped" {
-                    taskActive = false
-                    endCaptureActivityIfIdle()
+                    setTaskActive(false)
                 }
                 events.task(t)
             }
