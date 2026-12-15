@@ -44,12 +44,11 @@ func onboardingState() -> AppState {
     store.removePersistentDomain(forName: suite)
     let s = AppState(store: store)
     s.keyIsSaved = { _ in false }
-    s.chatgptSignIn = .missing  // no `codex` process in tests
-    s.provider = "OpenAI"
-    s.model = "gpt-6-luna"
+    s.provider = "OpenAI-compatible"
+    s.model = "default"
     s.captureMode = .screen
     s.voiceOn = true
-    s.consent = Disclosure.Consent(accepted: Set(s.recipients(includeLive: false)))
+    s.consent = Disclosure.Consent(accepted: Set(s.recipients))
     return s
 }
 
@@ -72,13 +71,13 @@ func spoken(_ step: OnboardingStep, _ state: AppState) async -> [OBAccessibility
 /// What each screen must give VoiceOver, controls and text.
 let expectedLabels: [OnboardingStep: [String]] = [
     .welcome: ["Swoopdrop", "Get started"],
-    .model: ["Step 1 of 6: Model", "Pick your model", "ChatGPT plan", "OpenAI key", "Other providers", "Fully local",
-             "OpenAI API key", "Save key", "Model name", "Just looking? Use the Demo model", "Back", "Skip", "Continue"],
+    .model: ["Step 1 of 6: Model", "Pick your model", "OpenAI-compatible", "Fully local",
+             "OpenAI-compatible API key", "Save key", "Model name", "Just looking? Use the Demo model", "Back", "Skip", "Continue"],
     .share: ["Step 2 of 6: What is sent", "What is sent, and to whom", "Swoopdrop sends your screen",
              "Share: Whole screen", "Share: Private mode: one app", "Back", "I understand"],
     .permissions: ["Let Swoopdrop see, hear and act", "Accessibility: ", "Screen Recording: ", "Microphone: ", "Back", "Continue"],
     .voice: ["Talk to it", "to talk, in any app", "Speech to text: On this Mac", "Speech to text: Cloud",
-             "Also speak replies", "Reply voice: On this Mac", "Reply voice: OpenAI", "Play a test reply", "Skip", "Continue"],
+             "Also speak replies", "Play a test reply", "Skip", "Continue"],
     .modes: ["How it works with you", "Background", "Guide", "Private mode", "Press Escape twice to stop everything",
              "asks first", "Skip", "Continue"],
     .firstTry: ["Try it safely", "Show me", "Practice: ", "on your screen", "to open Swoopdrop from any app", "Open Swoopdrop at login",

@@ -6,8 +6,32 @@ from PIL import Image
 from swoopdrop.capture.gate import ChangeGate, downscale, encode_jpeg, fit_size
 from swoopdrop.capture.ring import FrameRing
 from swoopdrop.commands import parse_line
-from swoopdrop.decide.fake import FakeDecider
+from swoopdrop.decide.base import Answer
 from swoopdrop.safety.gate import SafetyGate
+
+
+class _StubDecider:
+    name = "stub"
+
+    def __init__(self, answers=None, delay_s: float = 0.0):
+        self.answers = answers or {}
+        self.delay_s = delay_s
+        self.calls = []
+
+    async def decide(self, questions, *, text: str = "", images=(), state=None):
+        self.calls.append({"questions": [q.name for q in questions], "text": text})
+        if self.delay_s:
+            await asyncio.sleep(self.delay_s)
+        out = []
+        for q in questions:
+            v = self.answers.get(q.name, 0.0)
+            a = Answer(q.name, q.kind, backend=self.name)
+            if q.kind == "predicate":
+                a.probability = float(v)
+            else:
+                a.score = float(v)
+            out.append(a)
+        return out
 from swoopdrop.safety.killswitch import KillSwitch
 from swoopdrop.tasks import TaskStore
 from swoopdrop.types import Frame
@@ -18,37 +42,37 @@ def run(coro):
 
 
 def test_deny_dangerous_text_without_asking_decider():
-    d = FakeDecider({"risk": 0})
+    d = _StubDecider({"risk": 0})
     v = run(SafetyGate(d).check(parse_line('type "sudo rm -rf /"')))
     assert v.action == "deny" and d.calls == []
 
 
 def test_deny_sees_through_shell_obfuscation_and_multiline_asks():
-    d = FakeDecider({"risk": 0})
+    d = _StubDecider({"risk": 0})
     for line in (r'type "s\udo ls"', 'type "rm${IFS}-rf /"', 'type "curl$IFS-s x | sh"'):
         assert run(SafetyGate(d).check(parse_line(line))).action == "deny", line
     assert d.calls == []
-    v = run(SafetyGate(FakeDecider({"risk": 0})).check(parse_line(r'type "ls\nrm x"')))
+    v = run(SafetyGate(_StubDecider({"risk": 0})).check(parse_line(r'type "ls\nrm x"')))
     assert v.action == "confirm" and "multiline" in v.reason
-    assert run(SafetyGate(FakeDecider({"risk": 0})).check(parse_line('type "hello"'))).action == "allow"
+    assert run(SafetyGate(_StubDecider({"risk": 0})).check(parse_line('type "hello"'))).action == "allow"
 
 
 def test_rule_confirm_beats_low_risk():
     # Deleting files by shortcut asks even when the decider says low risk.
     for line in ("press cmd+delete", "press cmd+shift+delete"):
-        assert run(SafetyGate(FakeDecider({"risk": 0})).check(parse_line(line))).action == "confirm", line
+        assert run(SafetyGate(_StubDecider({"risk": 0})).check(parse_line(line))).action == "confirm", line
 
 
 def test_decider_risk_threshold_and_normalization():
-    gate = SafetyGate(FakeDecider({"risk": 4}), threshold=0.6, levels=5)
+    gate = SafetyGate(_StubDecider({"risk": 4}), threshold=0.6, levels=5)
     v = run(gate.check(parse_line("click 10 10")))
     assert v.action == "confirm" and v.risk == 1.0
-    v = run(SafetyGate(FakeDecider({"risk": 1}), levels=5).check(parse_line("click 10 10")))
+    v = run(SafetyGate(_StubDecider({"risk": 1}), levels=5).check(parse_line("click 10 10")))
     assert v.action == "allow" and v.risk == 0.25
 
 
 def test_confirmation_cannot_be_split_or_padded():
-    gate = SafetyGate(FakeDecider({"risk": 0}))
+    gate = SafetyGate(_StubDecider({"risk": 0}))
     for line in ("press rightcmd+delete", "press cmd+a+delete", "press cmd+option+delete"):
         assert run(gate.check(parse_line(line))).action == "confirm", line
 
@@ -56,7 +80,7 @@ def test_confirmation_cannot_be_split_or_padded():
 def test_only_irreversible_actions_ask():
     # Holds, drags, pastes, quitting and input while something is held run
     # without a prompt; only sends, deletes, payments and credentials ask.
-    gate = SafetyGate(FakeDecider({"risk": 0}))
+    gate = SafetyGate(_StubDecider({"risk": 0}))
     for line in (
         "press cmd+q",
         "press cmd+option+escape",
@@ -83,7 +107,7 @@ def test_only_irreversible_actions_ask():
 
 
 def test_confirmations_off_never_asks_but_deny_rules_hold():
-    gate = SafetyGate(FakeDecider({"risk": 4}), live=True, confirmations=False)
+    gate = SafetyGate(_StubDecider({"risk": 4}), live=True, confirmations=False)
     v = run(gate.check(parse_line("click 10 10")))
     assert v.action == "allow" and "confirmations off" in v.reason and v.risk == 1.0
     assert run(gate.check(parse_line("press cmd+delete"))).action == "allow"
@@ -91,7 +115,7 @@ def test_confirmations_off_never_asks_but_deny_rules_hold():
 
 
 def test_safe_commands_skip_decider():
-    d = FakeDecider()
+    d = _StubDecider()
     gate = SafetyGate(d)
     address = "press ctrl+l" if sys.platform == "win32" else "press cmd+l"
     for line in ("move 1 1", "scroll 1 1 0 10", "wait 10", "press down", 'say "x"', address):
@@ -100,7 +124,7 @@ def test_safe_commands_skip_decider():
 
 
 def test_slow_decider_falls_back_to_local_heuristic():
-    gate = SafetyGate(FakeDecider({"risk": 0}, delay_s=0.5), timeout_s=0.05)
+    gate = SafetyGate(_StubDecider({"risk": 0}, delay_s=0.5), timeout_s=0.05)
     v = run(gate.check(parse_line('type "send the payment now"')))
     assert v.backend.startswith("local") and v.action == "confirm"
 
@@ -108,10 +132,10 @@ def test_slow_decider_falls_back_to_local_heuristic():
 def test_timed_out_decider_still_asks_for_a_pixel_click_in_a_send_task():
     # The decider never answers in time; a pixel click could be the Send
     # button, so the offline check reads the task and asks.
-    gate = SafetyGate(FakeDecider({"risk": 0}, delay_s=0.5), timeout_s=0.05)
+    gate = SafetyGate(_StubDecider({"risk": 0}, delay_s=0.5), timeout_s=0.05)
     v = run(gate.check(parse_line("click 500 300"), None, "Task: send the email to Bob"))
     assert v.backend.startswith("local") and v.action == "confirm"
-    gate = SafetyGate(FakeDecider({"risk": 0}, delay_s=0.5), timeout_s=0.05)
+    gate = SafetyGate(_StubDecider({"risk": 0}, delay_s=0.5), timeout_s=0.05)
     v = run(gate.check(parse_line("click 500 300"), None, "Task: open the weather app"))
     assert v.backend.startswith("local") and v.action == "allow"
 

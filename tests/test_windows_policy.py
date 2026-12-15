@@ -11,8 +11,17 @@ from swoopdrop.act.events import HeldState, plan_events
 from swoopdrop.brain import prompt
 from swoopdrop.capture import backends
 from swoopdrop.commands import parse_line
-from swoopdrop.decide.fake import FakeDecider
+from swoopdrop.decide.base import Answer
 from swoopdrop.safety import gate
+
+
+class _RecordingDecider:
+    def __init__(self):
+        self.calls = []
+
+    async def decide(self, questions, *, text: str = "", images=(), state=None):
+        self.calls.append(text)
+        return [Answer(q.name, q.kind, score=0.0, backend="stub") for q in questions]
 
 
 @pytest.fixture(autouse=True)
@@ -26,7 +35,7 @@ def windows_platform(monkeypatch):
 @pytest.mark.parametrize("combo", ["shift+delete", "rightshift+del", "shift+forwarddelete", "ctrl+shift+delete"])
 def test_permanent_delete_confirms_before_the_decider(combo):
     cmd = parse_line(f"press {combo}")
-    decider = FakeDecider({"risk": 0})
+    decider = _RecordingDecider()
     assert asyncio.run(gate.SafetyGate(decider).check(cmd)).action == "confirm"
     assert asyncio.run(gate.SafetyGate(mode="off", live=True).check(cmd)).action == "deny"
     assert asyncio.run(gate.SafetyGate(mode="off", confirmations=False).check(cmd)).action == "allow"
@@ -78,11 +87,11 @@ def test_windows_delete_and_backspace_are_distinct():
         assert [windows.VK_NAMES[e.key] for e in events] == [vk, vk]
 
 
-def test_windows_prompt_preserves_coordinate_space_and_pointer():
-    text = prompt.system_prompt("norm1000", pointer=True)
+def test_windows_prompt_preserves_coordinate_space():
+    text = prompt.system_prompt("norm1000")
     assert "Windows" in text and "ctrl+l" in text and "alt+tab" in text
     assert "Spotlight" not in text and "cmd+" not in text and "macOS" not in text
-    assert prompt.GRID_NOTE in text and prompt.POINT_PROMPT in text
+    assert prompt.GRID_NOTE in text
 
 
 def test_windows_capture_never_silently_ignores_exclusions():

@@ -98,6 +98,8 @@ class LocalDecider:
             if q.kind == "predicate":
                 if q.name == "addressed_to_agent":
                     a.probability = 0.85 if imperative(text) else 0.3
+                elif q.name == "intent_complete":
+                    a.probability = 0.85 if (imperative(text) and len(text.split()) >= 4) else 0.3
                 elif q.name == "needs_replan":
                     a.probability = 0.1
                 else:

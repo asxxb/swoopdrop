@@ -138,15 +138,15 @@ import Testing
         let b = repoBrain("key")
         let port = freePort()
         // The injected reader stands in for the Keychain.
-        let reader: (String) -> String? = { $0 == "OPENROUTER_API_KEY" ? Self.syntheticKey : nil }
-        let accounts = BrainLaunch.brainKeyAccounts(provider: "OpenRouter", liveProvider: LiveProviders.appDefault)
-        let out = ensure(b, port: port, spec: "openrouter:google/gemini-3.1-flash-lite",
+        let reader: (String) -> String? = { $0 == "OPENAI_COMPATIBLE_API_KEY" ? Self.syntheticKey : nil }
+        let accounts = BrainLaunch.brainKeyAccounts(provider: "OpenAI-compatible")
+        let out = ensure(b, port: port, spec: "openai-compatible:default",
                          keys: { KeychainStore.keys(for: accounts, read: reader) })
         #expect(out == .started, "log: \(b.logTail())")
         let pid = try #require(b.process?.processIdentifier)
         // The brain found the key in its environment and says so by name.
         let log = b.logTail()
-        #expect(log.contains("uses OPENROUTER_API_KEY, from Swoopdrop.app (Keychain)"), "log: \(log)")
+        #expect(log.contains("uses OPENAI_COMPATIBLE_API_KEY, from Swoopdrop.app (Keychain)"), "log: \(log)")
         // Never in the log, never in ps-visible arguments.
         #expect(!log.contains(Self.syntheticKey))
         let argv = arguments(of: pid)

@@ -6,9 +6,8 @@ import asyncio
 
 from swoopdrop.brain.loop import global_shortcut, same_app
 from swoopdrop.commands import parse_line
-from swoopdrop.decide.fake import FakeDecider
 
-from test_brain import make
+from test_brain import StubDecider, make
 
 
 def keys_down(backend):
@@ -93,7 +92,7 @@ def test_done_after_open_is_refused_while_another_app_is_in_front():
         'open "Google Chrome"\ndone "Opened Google Chrome."\n',
         'open "Google Chrome"\ndone "Opened Google Chrome."\n',
     ]
-    decider = FakeDecider({"risk": 0, "step_done": 0.95})  # the pixel judge alone would pass it
+    decider = StubDecider({"risk": 0, "step_done": 0.95})  # the pixel judge alone would pass it
     brain, provider, backend, _ = make(
         scripts, decider=decider, max_turns=2, app_response_timeout_s=0.05, early_done_threshold=None
     )
@@ -108,7 +107,7 @@ def test_done_after_open_is_refused_while_another_app_is_in_front():
 def test_background_done_after_open_is_not_checked_against_the_front_app():
     # Background opens the app without bringing it forward: the user's own app
     # stays in front, and that must not fail the task or keep it acting.
-    decider = FakeDecider({"risk": 0, "step_done": 0.95})
+    decider = StubDecider({"risk": 0, "step_done": 0.95})
     brain, provider, backend, _ = make(
         ['open "Google Chrome"\ndone "Opened Google Chrome."\n'],
         decider=decider,
@@ -148,7 +147,7 @@ def test_session_brain_knows_background_mode_and_the_reported_front_app():
     from swoopdrop.config import Config
     from swoopdrop.server.session import Session
 
-    s = Session(Config(provider="fake:demo", decider="fake"))
+    s = Session(Config(provider="fake:demo", decider="local"))
     try:
         s.mode = "background"
         b = s.brain()

@@ -38,27 +38,6 @@ def test_frame_guard_checks_window_rects_and_fails_closed():
     assert not FrameGuard([])(jpeg(app_only))  # no window rects: nothing passes
 
 
-def test_tripped_guard_ends_live_and_refuses_a_new_one():
-    import asyncio
-
-    from swoopdrop.config import Config
-    from swoopdrop.server.session import HEADER, Session
-
-    async def run():
-        s = Session(Config(provider="fake:scripted", decider="local", grounder="", live_provider="fake:fixture"))
-        s.frame_guard = FrameGuard([[250, 150, 130, 130]], size=(400, 300))
-        await s.live_start()
-        assert s.live is not None
-        s.media(HEADER.pack(1, 0.0, 1) + jpeg(whole_screen))
-        await s.guard_refresh
-        ended = s.live is None
-        await s.live_start()
-        return ended, s.live, s.ring.newest(), s.last_error
-
-    ended, live, newest, err = asyncio.run(run())
-    assert ended and live is None and newest is None and "guard tripped" in err
-
-
 def test_frame_guard_drops_new_sizes_until_it_learns_their_rects():
     g = FrameGuard([[250, 150, 130, 130]], size=(800, 600))
     assert not g(jpeg(app_only)) and g.unknown == (400, 300) and g.held == 1 and not g.tripped

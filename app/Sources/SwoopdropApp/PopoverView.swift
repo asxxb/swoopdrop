@@ -96,7 +96,6 @@ struct PopoverView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: Theme.Radius.card).fill(P.surfaceSunken))
         .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card).stroke(P.hold.opacity(0.6), lineWidth: 1))
-        .onAppear { if state.chatgptSignIn == .unchecked { state.checkChatGPTPlan() } }
     }
 
     /// What streams, and to whom, while connected.
@@ -197,25 +196,8 @@ struct PopoverView: View {
         .accessibilityElement(children: .contain)
     }
 
-    /// Live: always-on voice + screen session (README: Live mode).
-    var liveToggle: some View {
-        HStack(spacing: 8) {
-            Circle().fill(state.live ? P.canopy : P.ink3).frame(width: 6, height: 6)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Live").font(T.label).foregroundStyle(P.ink)
-                Text(state.live ? (state.liveDetail ?? "Listening and watching") : "Talk while it watches and acts")
-                    .font(T.caption).foregroundStyle(P.ink2).lineLimit(1)
-            }
-            Spacer()
-            Toggle("", isOn: Binding(get: { state.live }, set: { state.setLive($0) }))
-                .toggleStyle(.switch).controlSize(.small).labelsHidden()
-                .accessibilityLabel("Live mode")
-        }
-    }
-
     var mode: some View {
         VStack(alignment: .leading, spacing: 7) {
-            liveToggle.padding(.bottom, 3)
             ModeSegments(mode: $state.mode, driveAllowed: state.driveConsent)
             Text(BrainLaunch.provider(named: state.provider).scripted && state.mode != .guide
                  ? "The Demo model always runs as a dry run (or Guide): it plans and clicks nothing."

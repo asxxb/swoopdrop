@@ -105,12 +105,6 @@ BACKGROUND_HINT = (
 
 GRID_NOTE = "coordinates are on a 0-1000 grid over the attached screenshot: 0 0 is top-left, 1000 1000 bottom-right"
 
-POINT_PROMPT = """
-Pointer lane (available in this session):
-point "Click the \\"Apply\\" button"   (one short mouse step: click, double click, right click, drag or scroll; a fast pointer model finds the target and acts)
-- Prefer point over guessing coordinates for small or hard-to-find targets. One target per point line. Type and press keys yourself.
-"""
-
 
 ELEMENT_PROMPT = """
 Element commands (this turn lists the app's accessibility elements as #N):
@@ -208,7 +202,6 @@ def _guide_prompt(platform: str, draw: bool = True) -> str:
 def system_prompt(
     space: str = "pixels",
     *,
-    pointer: bool = False,
     elements: bool = False,
     guide: bool = False,
     platform: str | None = None,
@@ -222,8 +215,6 @@ def system_prompt(
     app_client: the Swoopdrop app executes the lines (it has `open "Name"`):
     on macOS the prompt lists it and stops suggesting Spotlight.
 
-    pointer: add the `point "..."` line. Its instruction carries no
-    coordinates, so it reads the same in every space.
     elements: add the element commands (only when this turn has a table).
     guide: the teaching prompt (Guide mode): say, point and ink only.
     platform: the client's OS (session.create): ctrl shortcuts on windows and
@@ -252,7 +243,7 @@ def system_prompt(
         el = (GUIDE_ELEMENT_PROMPT + (DRAW_ELEMENT_PROMPT if draw else "")) if elements else ""
         return prompt + el + seen + _language_hint(language)
     el = (ELEMENT_PROMPT + (DRAW_ELEMENT_PROMPT if draw else "")) if elements else ""
-    return prompt + el + (POINT_PROMPT if pointer else "") + seen + _language_hint(language)
+    return prompt + el + seen + _language_hint(language)
 
 
 def build_context(

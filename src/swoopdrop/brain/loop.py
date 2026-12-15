@@ -200,12 +200,9 @@ class Brain:
         cursor: Callable[[], tuple[float, float]] | None = None,
         ax_chain: Callable[[float, float], list] | None = None,
         user_idle: Callable[[], float] | None = None,
-        pointer=None,
         elements=None,
     ):
         self.provider = provider
-        # Pointer lane for `point "..."` lines; None = not available here.
-        self.pointer = pointer
         # Accessibility element tables from the client (elements.ElementStore);
         # None = no tables here, coordinates only.
         self.elements = elements
@@ -239,7 +236,6 @@ class Brain:
         self._watchers: list[asyncio.Task] = []  # app-response clocks, outlive their turn
         self._hold: asyncio.Event | None = None  # set = the next turn's commands may run
         self._turn_mutated = False
-        self.last_point = None  # PointResult of the last `point` line
         self._inspected = False  # guide: this turn asked to inspect, so another turn follows
         self._showed = False  # guide: this turn had a line that was not refused
         self._refused_turn = False  # background: a global shortcut was refused, skip the rest of the turn
@@ -497,11 +493,6 @@ class Brain:
         if cmd.verb == "inspect":
             self._inspected = True
         cmd = self._snap(cmd)
-        if cmd.verb == "point":
-            if assessment is not None:
-                assessment.cancel()  # each line the pointer returns is gated on its own
-            await self._point(cmd, timing, frame)
-            return
         if cmd.verb == "note":
             self.tasks.note(cmd.args["text"])
         elif cmd.verb == "task":
@@ -552,69 +543,6 @@ class Brain:
             if cmd.verb in draw.ALL_DRAW_VERBS:
                 self.draw_budget.release(cmd)  # not on screen: its kept slot is free
             self.feedback.append(f"{cmd.as_written} failed: {res.error}")
-        self._finish_timing(timing)
-
-    async def _point(self, cmd: Command, timing: ActionTiming, frame: Frame) -> None:
-        """Hand one instruction to the pointer lane; gate and run each line it returns."""
-        timing.extra["verdict"] = "allow"
-        if self.pointer is None:
-            timing.dispatched_t = self.clock.now()
-            timing.extra["error"] = "no_pointer"
-            self.confirmed.append(f"{cmd.raw} (error: no pointer lane)")
-            self.feedback.append(
-                "point is unavailable here: it needs SWOOPDROP_POINTER and a client with a target app. "
-                "Use click/move/scroll lines instead."
-            )
-            self._finish_timing(timing)
-            return
-        sub_index = 0
-
-        async def dispatch(line: str) -> bool:
-            nonlocal sub_index
-            if self.killswitch.stopped or self.interrupted.is_set():
-                return False
-            f = self.ring.newest() or frame
-            sub = parse_line(line, width=f.width, height=f.height)
-            if not isinstance(sub, Command) or sub.verb == "point":
-                return False
-            sub_index += 1
-            now = self.clock.now()
-            t = ActionTiming(timing.turn, timing.index, f"{line}  [point {sub_index}]", f.t, now, now, now, now)
-            self.print(f"  point -> {line}")
-            await self._dispatch(sub, t, f)
-            last = self.timings[-1] if self.timings else None
-            return last is t and t.extra.get("verdict") != "deny" and not t.extra.get("error")
-
-        instruction = cmd.args["text"]
-        self.print(f"point: {instruction!r} -> {self.pointer.name}")
-        result = await self.pointer.point(
-            instruction,
-            frames=self.ring,
-            dispatch=dispatch,
-            should_stop=lambda: self.killswitch.stopped or self.interrupted.is_set(),
-            stop_after_press=self.cfg.dry_run,
-        )
-        timing.dispatched_t = self.clock.now()
-        summary = result.summary()
-        self.print(f"  {summary}")
-        self.confirmed.append(f"{cmd.raw} ({summary})")
-        if result.status not in ("done", "pressed"):
-            self.feedback.append(f"{cmd.raw} ended: {result.status} {result.detail}".strip())
-        if result.status in ("error", "stopped"):
-            timing.extra["error"] = f"point_{result.status}"
-        self._log(
-            "point",
-            instruction=instruction,
-            status=result.status,
-            detail=result.detail,
-            steps=result.steps,
-            step_ms=[round(v, 1) for v in result.step_ms],
-            inference_ms=[round(v, 1) for v in result.inference_ms],
-            setup_ms=round(result.setup_ms, 1),
-            first_press_ms=result.first_press_ms,
-            lines=result.lines,
-        )
-        self.last_point = result
         self._finish_timing(timing)
 
     def _report(self, cmd: Command, events: list[OSEvent], verdict: Verdict, timing: ActionTiming) -> None:
@@ -739,7 +667,6 @@ class Brain:
         self.extra_images = []
         prompt = system_prompt(
             self.space,
-            pointer=self.pointer is not None and not self.cfg.guide,
             elements=bool(table),
             guide=self.cfg.guide,
             platform=self.cfg.platform,

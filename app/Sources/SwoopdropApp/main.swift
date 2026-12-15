@@ -74,7 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         state.overlay.model.visible = state.showBuddy
         state.overlay.model.followPointer = state.followCursor
         state.overlay.show()
-        indicatorObserver = state.$status.combineLatest(state.$live, state.$captureMode, state.$privateApp)
+        indicatorObserver = state.$status.combineLatest(state.$captureMode, state.$privateApp)
             .combineLatest(state.$label, state.$listening)
             .sink { [weak self] _ in
                 // Published emits before the properties are set.
@@ -88,9 +88,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         state.runOnboarding = { [weak self] in self?.rerunOnboarding() }
         state.shortcutsChanged = { [weak self] in self?.registerShortcuts() }
         registerShortcuts()
-        // Look for a signed-in Codex CLI up front, so a user on the Demo model
-        // or without a key is offered the ChatGPT plan without opening Settings.
-        if state.modelOffer != nil { state.checkChatGPTPlan() }
         if !state.onboarded { show("onboarding") } else { state.connect() }
     }
 

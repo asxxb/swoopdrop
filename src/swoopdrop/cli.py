@@ -15,13 +15,7 @@ from pathlib import Path
 from . import __version__
 from .config import Config, ConfigError, load_config, split_spec
 
-DEFAULT_PING_MODELS = {
-    "openai": "openai:gpt-6-luna",
-    "anthropic": "anthropic:claude-haiku-5-5",
-    "gemini": "gemini:gemini-3.1-flash-lite",
-    "openrouter": "openrouter:google/gemini-3.1-flash-lite",
-    "deepseek": "deepseek:deepseek-flash",
-}
+DEFAULT_PING_MODELS: dict[str, str] = {}
 
 
 # --------------------------------------------------------------------- helpers
@@ -43,7 +37,6 @@ def _config_from_args(args) -> Config:
         "stt": getattr(args, "stt", None),
         "stt_language": getattr(args, "stt_language", None),
         "runs_dir": getattr(args, "runs_dir", None),
-        "pointer": getattr(args, "pointer", None),
     }
     cfg = load_config(getattr(args, "config", None), overrides)
     from .audio.stt import normalize_language
@@ -60,7 +53,7 @@ def _config_from_args(args) -> Config:
 
 def _key_vendor(spec: str) -> str | None:
     """The vendor whose key a spec needs (None = no key needed)."""
-    vendor, rest = split_spec(spec)
+    vendor, _ = split_spec(spec)
     if vendor in {
         "local",
         "heuristic",
@@ -69,27 +62,10 @@ def _key_vendor(spec: str) -> str | None:
         "ollama",
         "lmstudio",
         "vllm",
-        "openai-compatible",
         "whisper-local",
-        "chatgpt",
-        "codex",
     }:
         return None
-    if vendor == "structured":
-        return _key_vendor(rest)
-    if vendor in {"jev", "typesafe"} and rest.startswith("openrouter:"):
-        return "openrouter"
-    return {
-        "openai-decisions": "openai",
-        "decisions": "openai",
-        "jev": "typesafe",
-        "claude": "anthropic",
-        "google": "gemini",
-        "gemini-live": "gemini",
-        "gemini-computer-use": "gemini",
-        "openai-realtime": "openai",
-        "realtime": "openai",
-    }.get(vendor, vendor)
+    return vendor
 
 
 def _vendor_has_key(cfg: Config, spec: str) -> bool:
@@ -246,12 +222,7 @@ def _local_up(local: list[tuple[str, str]]) -> set[str]:
 
 
 KEY_ENV_FOR = {
-    "openai": "OPENAI_API_KEY",
-    "anthropic": "ANTHROPIC_API_KEY",
-    "gemini": "GEMINI_API_KEY",
-    "openrouter": "OPENROUTER_API_KEY",
-    "deepseek": "DEEPSEEK_API_KEY",
-    "vercel": "AI_GATEWAY_API_KEY",
+    "openai-compatible": "OPENAI_COMPATIBLE_API_KEY",
 }
 
 # Swoopdrop.app: provider names in Settings -> brain vendor. Keys live in the
@@ -259,13 +230,7 @@ KEY_ENV_FOR = {
 # only the brain the app starts, as that process's environment.
 APP_ID = "com.swoopdrop.app"
 APP_PROVIDERS = {
-    "openrouter": "openrouter",
-    "openai": "openai",
-    "anthropic": "anthropic",
-    "gemini": "gemini",
-    "deepseek": "deepseek",
-    "vercel": "vercel",
-    "vercel ai gateway": "vercel",
+    "openai-compatible": "openai-compatible",
     "local": "ollama",
     "demo": "fake",
 }
@@ -400,18 +365,15 @@ def doctor_fixes(
     elif not usable:
         fixes.append(
             "No model is reachable: no API key in the environment and no local server running. Pick one: "
-            "export OPENROUTER_API_KEY=... (one key, many models), start Ollama (ollama serve), or "
-            "use your ChatGPT plan: install the Codex CLI, run codex login, then --provider chatgpt:. "
+            "export OPENAI_COMPATIBLE_API_KEY=... with a base URL, or start Ollama (ollama serve). "
             "Using the app instead? Paste the key in Swoopdrop.app > Settings > Models; the app hands it "
             "only to the brain it starts, not to this terminal. To try it with no model at all: "
             "swoopdrop run --provider fake:demo --text hi"
         )
     elif not _vendor_has_key(cfg, cfg.provider):
         env = KEY_ENV_FOR.get(vendor, f"the {vendor} key")
-        alt = next((DEFAULT_PING_MODELS[v] for v in DEFAULT_PING_MODELS if v in key_vendors), None)
-        hint = f", or use a model you have a key for: --provider {alt}" if alt else ""
         fixes.append(
-            f"The configured model {cfg.provider} needs {env}, which is not set. Set {env} in your environment{hint}."
+            f"The configured model {cfg.provider} needs {env}, which is not set. Set {env} in your environment."
         )
     elif vendor in LOCAL_SERVERS and vendor not in local_up:
         name, start = LOCAL_SERVERS[vendor]
@@ -420,9 +382,7 @@ def doctor_fixes(
         except ValueError:
             where = ""
         alt = next((f"--provider {v}:<model>" for v in LOCAL_SERVERS if v in local_up), None)
-        alt = alt or next(
-            (f"--provider {DEFAULT_PING_MODELS[v]}" for v in DEFAULT_PING_MODELS if v in key_vendors), None
-        )
+        alt = alt or next((f"--provider {v}:<model>" for v in KEY_ENV_FOR if v in key_vendors), None)
         hint = f", or use a model that is ready: {alt}" if alt else ""
         fixes.append(
             f"The configured model {cfg.provider} runs on {name}, which is not serving any model{where}. "
@@ -433,39 +393,7 @@ def doctor_fixes(
 
 def doctor_notes(cfg: Config) -> list[str]:
     """Things that work but could be better. Not problems."""
-    notes = []
-    if not _vendor_has_key(cfg, cfg.decider):
-        notes.append(
-            f"The safety checker {cfg.decider} has no key, so Swoopdrop uses the offline 'local' checker. "
-            "That works; set OPENAI_API_KEY for a smarter one."
-        )
-    return notes
-
-
-def pointer_check(cfg: Config, probe=None) -> tuple[str, str | None]:
-    """(status line, fix or None) for the pointer lane. Sends no frames."""
-    if not cfg.pointer or cfg.pointer.strip().lower() in ("off", "none"):
-        return "off (optional: SWOOPDROP_POINTER=dexter and SWOOPDROP_DEXTER_URL=ws://host:port/ws)", None
-    from .point import PointerError, pointer_url
-    from .point.dexter import cleartext_remote
-    from .point.dexter import probe as dexter_probe
-
-    try:
-        url = pointer_url(cfg.pointer, cfg)
-    except PointerError as exc:
-        return f"MISCONFIGURED: {exc}", f"The pointer lane is on but {exc}."
-    try:
-        status = asyncio.run((probe or dexter_probe)(url, cfg.api_key("dexter")))
-    except PointerError as exc:
-        return f"NOT REACHABLE: {exc}", (
-            f"The pointer lane is on but no dexter-server answers at {url}. Start one (on a Mac: "
-            "dexter-server serve --host 127.0.0.1 --port 8770 --device mlx), fix SWOOPDROP_DEXTER_URL, "
-            "or unset SWOOPDROP_POINTER."
-        )
-    line = f"{url} ok, {status}"
-    if cleartext_remote(url):
-        line += " (WARNING: ws:// to another host sends app frames unencrypted; use wss:// or an SSH tunnel)"
-    return line + ". Frames flow only from a client with a target app.", None
+    return []
 
 
 LOCAL_STT_START = (
@@ -505,37 +433,8 @@ def voice_check(cfg: Config, probe=None) -> tuple[str, str | None]:
         )
     return line, (
         f"Voice is set to stay on this Mac, but no local Whisper server answers at {base}. "
-        f"Start one (README: Voice that stays on your Mac): {LOCAL_STT_START}"
+        f"Start one locally: {LOCAL_STT_START}"
     )
-
-
-def chatgpt_plan_check(cfg: Config, find=None, status=None) -> tuple[str, str | None]:
-    """(status line, fix or None) for "Use my ChatGPT plan". Runs only
-    `codex login status` and reports its category: never a token, never the
-    CLI's own output, and Codex's credential files are never opened."""
-    from .providers import chatgpt
-
-    codex = (find or chatgpt.find_codex)(cfg)
-    selected = split_spec(cfg.provider)[0] in ("chatgpt", "codex")
-    if not codex:
-        if issue := chatgpt.ownership_issue():
-            return "Codex CLI not found (ownership checks unavailable)", issue if selected else None
-        return (
-            "Codex CLI not found (optional: lets Swoopdrop use your ChatGPT plan, provider chatgpt:)",
-            chatgpt.INSTALL_HINT if selected else None,
-        )
-    state = (status or chatgpt.login_status)(codex)
-    words = {
-        "chatgpt": "signed in with ChatGPT",
-        "api-key": "signed in with an API key (not a ChatGPT plan)",
-        "signed-out": "not signed in",
-        "unknown": "sign-in state unknown",
-    }[state]
-    line = f"Codex CLI at {codex}, {words}" + ("; selected" if selected else "; use it with --provider chatgpt:")
-    fix = None
-    if selected and state in ("signed-out", "unknown"):
-        fix = f"The ChatGPT plan is selected but the Codex CLI is {words}. {chatgpt.SIGN_IN_HINT}"
-    return line, fix
 
 
 def _port_open(host: str, port: int) -> bool:
@@ -568,17 +467,7 @@ def cmd_doctor(args) -> int:
     except Exception as exc:
         print(f"\nDisplays: error {exc}")
     print("\nProvider keys (env var names only, values never printed):")
-    for vendor in (
-        "openai",
-        "anthropic",
-        "gemini",
-        "openrouter",
-        "deepseek",
-        "vercel",
-        "openai-compatible",
-        "typesafe",
-        "deepgram",
-    ):
+    for vendor in ("openai-compatible",):
         src = cfg.api_key_source(vendor)
         status = f"found in ${src}" if src else "missing (" + " | ".join(cfg.key_envs.get(vendor, [])) + ")"
         print(f"  {vendor:<18} {status}")
@@ -598,26 +487,16 @@ def cmd_doctor(args) -> int:
     print("Brain on 127.0.0.1:8765: " + ("running" if brain_up else f"not running ({how})"))
     if args.ping:
         print("\nPing (tiny text request, a fraction of a cent each):")
-        specs = args.ping_spec or [s for v, s in DEFAULT_PING_MODELS.items() if cfg.api_key(v)]
+        specs = args.ping_spec or ([f"openai-compatible:default"] if cfg.api_key("openai-compatible") else [])
         for spec in specs:
             print(f"  {spec:<40} {asyncio.run(_ping(spec, cfg))}")
-    point_line, point_fix = pointer_check(cfg)
-    print(f"Pointer lane: {point_line}")
     voice_line, voice_fix = voice_check(cfg)
     print(f"Voice (speech-to-text): {voice_line}")
-    plan_line, plan_fix = chatgpt_plan_check(cfg)
-    print(f"ChatGPT plan: {plan_line}")
     keys = {v for v in KEY_ENV_FOR if cfg.api_key(v)}
     up = _local_up(local)
-    if "signed in with ChatGPT" in plan_line:
-        up.add("chatgpt")  # the user's ChatGPT plan is a usable model with no key
     fixes = doctor_fixes(perms, keys, up, cfg, _host_app())
-    if point_fix:
-        fixes.append(point_fix)
     if voice_fix:
         fixes.append(voice_fix)
-    if plan_fix:
-        fixes.append(plan_fix)
     for note in doctor_notes(cfg):
         print(f"\nNote: {note}")
     if not fixes:
@@ -980,17 +859,6 @@ def cmd_replay(args) -> int:
 
 # ----------------------------------------------------------------------- bench
 def cmd_bench(args) -> int:
-    if args.target == "live" and sys.platform == "win32":
-        print("bench live requires the macOS app", file=sys.stderr)
-        return 2
-    if args.target == "live":
-        from .bench_live import bench_live
-
-        cfg = _config_from_args(args)
-        try:
-            return asyncio.run(bench_live(args, cfg))
-        except KeyboardInterrupt:
-            return 130
     from .capture.backends import make_backend
     from .capture.displays import pick_display
     from .capture.gate import encode_jpeg
@@ -1020,35 +888,6 @@ def cmd_bench(args) -> int:
     if args.provider:
         for _ in range(args.provider_n):
             print(f"{args.provider}: {asyncio.run(_ping(args.provider, cfg))}")
-    return 0
-
-
-# ---------------------------------------------------------------------- models
-def cmd_models(args) -> int:
-    """Public model list of OpenRouter or Vercel AI Gateway, no key sent."""
-    from . import catalog
-
-    cfg = _config_from_args(args)
-    try:
-        cat = catalog.load(args.catalog_vendor, cfg, refresh=args.refresh)
-    except (catalog.CatalogError, ValueError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
-    models = cat.filtered(vision=args.vision, tools=args.tools)
-    if args.json:
-        print(json.dumps(catalog.to_json(cat, models), indent=1))
-        return 0
-    wants = " and ".join(w for w, on in (("take images", args.vision), ("call tools", args.tools)) if on)
-    print(
-        f"{cat.vendor} models{' that ' + wants if wants else ''}: {len(models)} of {len(cat.models)} "
-        f"(catalog from {cat.date}, {cat.source})"
-    )
-    for m in models:
-        mark = "  tested with Swoopdrop" if m.tested else ""
-        caps = ",".join(c for c, on in (("images", m.vision), ("tools", m.tools)) if on) or "-"
-        print(f"  {cat.vendor}:{m.id:<48} {caps:<13}{mark}")
-    if not args.vision or not args.tools:
-        print(f"Swoopdrop needs both: swoopdrop models --provider {cat.vendor} --vision --tools")
     return 0
 
 
@@ -1083,15 +922,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     r = sub.add_parser("run", help="run the agent loop")
     common(r)
-    r.add_argument("--provider", help="vendor:model, e.g. openrouter:google/gemini-3.1-flash-lite")
-    r.add_argument("--decider", help="local | openai:gpt-6-luna | structured:<provider> | jev")
+    r.add_argument("--provider", help="vendor:model, e.g. openai-compatible:gpt-4o-mini or ollama:qwen2.5vl:7b")
+    r.add_argument("--decider", help="local")
     r.add_argument("--text", help="task text")
     r.add_argument("--voice", action="store_true", help="listen on the microphone")
     r.add_argument("--voice-file", help="use a 16-bit WAV file as the microphone")
     r.add_argument(
         "--stt",
-        help="speech-to-text spec, e.g. openai:gpt-4o-mini-transcribe or deepseek:asr, or "
-        "whisper-local to keep the audio on this Mac (setup: the README section Voice that stays on your Mac)",
+        help="speech-to-text spec, e.g. openai-compatible: or whisper-local to keep the audio on this Mac",
     )
     r.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
     mode = r.add_mutually_exclusive_group()
@@ -1116,41 +954,15 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
     d.set_defaults(func=cmd_doctor)
 
-    m = sub.add_parser("models", help="list a provider's public models (OpenRouter, Vercel AI Gateway); no key is sent")
-    m.add_argument("--config", help="TOML config path")
-    m.add_argument("--provider", dest="catalog_vendor", required=True, choices=["openrouter", "vercel"])
-    m.add_argument("--vision", action="store_true", help="only models that take images")
-    m.add_argument("--tools", action="store_true", help="only models that call tools")
-    m.add_argument("--json", action="store_true", help="machine-readable output (for the app's model picker)")
-    m.add_argument("--refresh", action="store_true", help="fetch now instead of using the cache (24 h)")
-    m.set_defaults(func=cmd_models)
-
     rp = sub.add_parser("replay", help="print a recorded run (JSONL) with its timing table")
     rp.add_argument("run", nargs="?", default="runs", help="run file or runs/ directory (latest)")
     rp.set_defaults(func=cmd_replay)
 
-    b = sub.add_parser("bench", help="measure capture and provider latency, or Live mode vs the planner (bench live)")
+    b = sub.add_parser("bench", help="measure capture and provider latency")
     common(b)
-    b.add_argument("target", nargs="?", default="capture", choices=["capture", "live"])
     b.add_argument("-n", type=int, default=10)
     b.add_argument("--provider", help="also ping this provider")
     b.add_argument("--provider-n", type=int, default=3)
-    lb = b.add_argument_group("bench live (FixtureApp, background mode, scripted WAV request)")
-    lb.add_argument("--runs", type=int, default=10)
-    lb.add_argument("--modes", default="live,planner", help="comma list: live, planner")
-    lb.add_argument("--live-provider", default="gemini-live:gemini-4-live")
-    lb.add_argument(
-        "--planner", default="gemini-computer-use:gemini-3.5-flash-lite", help="provider for the planner loop"
-    )
-    lb.add_argument("--decider", help="decider for the safety gate and check (default from config)")
-    lb.add_argument("--stt", help="speech-to-text for the planner path")
-    lb.add_argument("--swoopdrop", help="path to the native client (default app/build/swoopdrop-client)")
-    lb.add_argument("--fixture", help="path to FixtureApp.app (default app/build/FixtureApp.app)")
-    lb.add_argument("--wav", help="request WAV (16-bit mono); default: generated with `say`")
-    lb.add_argument("--timeout", type=float, default=40.0, help="seconds per run")
-    lb.add_argument("--pause", type=float, default=2.0, help="seconds between runs")
-    lb.add_argument("--out-dir", help="logs and results.json (default: a temp dir)")
-    lb.add_argument("--json", help="also copy results.json here")
     b.set_defaults(func=cmd_bench)
     serve = sub.add_parser("serve", help="listen for v1 app sessions")
     serve.add_argument("--host", default="127.0.0.1")
@@ -1159,7 +971,6 @@ def build_parser() -> argparse.ArgumentParser:
         serve.add_argument("--" + key)
     serve.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
     serve.add_argument("--runs-dir", help="write a JSONL timing log per app session here (local only)")
-    serve.add_argument("--pointer", help="pointer lane for `point` lines: dexter or dexter:ws://host:port/ws")
     serve.set_defaults(func=cmd_serve)
     from .update import add_parser as add_update_parser
 
@@ -1173,15 +984,6 @@ def serve_notes(cfg: Config) -> list[str]:
     if not _vendor_has_key(cfg, cfg.decider):
         notes.append(f"safety checker {cfg.decider} has no key, using the offline 'local' checker")
         cfg.decider = "local"
-    if (
-        not _vendor_has_key(cfg, cfg.stt)
-        and _key_vendor(cfg.provider) == "deepseek"
-        and _vendor_has_key(cfg, cfg.provider)
-    ):
-        # Only when DeepSeek is the planner: it already gets the screen, so
-        # voice never goes to a company the app did not name.
-        notes.append(f"speech-to-text {cfg.stt} has no key, using deepseek:asr")
-        cfg.stt = "deepseek:asr"
     from_app = os.environ.get(APP_KEYS_ENV)
     key_vendor = _key_vendor(cfg.provider)
     if not _vendor_has_key(cfg, cfg.provider):
@@ -1266,18 +1068,6 @@ def cmd_serve(args):
         print(f"note: {note}", flush=True)
     if os.environ.get("SWOOPDROP_EXIT_WITH_APP") == "1":
         exit_with_app()
-    if cfg.pointer and cfg.pointer.strip().lower() not in ("off", "none"):
-        from .point import PointerError, pointer_url
-
-        try:
-            print(
-                f"pointer lane: {cfg.pointer} at {pointer_url(cfg.pointer, cfg)} "
-                "(used only by clients with a target app)",
-                flush=True,
-            )
-        except PointerError as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 2
     print(
         f"brain listening on ws://{args.host}:{args.port}/v1/session (provider={cfg.provider} decider={cfg.decider})",
         flush=True,

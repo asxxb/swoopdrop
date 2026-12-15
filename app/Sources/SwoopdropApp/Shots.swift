@@ -30,12 +30,11 @@ enum Shots {
         let w: NSWindow
         switch name {
         case "popover", "popover-demo":
-            if name == "popover-demo" {  // the Demo model with a Codex CLI signed in
+            if name == "popover-demo" {
                 state.provider = "Demo"
                 state.model = "demo"
                 state.status = .off
                 state.tasks = []
-                state.chatgptSignIn = .chatgpt
                 state.keyIsSaved = { _ in false }
             }
             let host = NSHostingView(rootView: PopoverView(state: state)
@@ -80,7 +79,6 @@ enum Shots {
     static func sample() -> AppState {
         let s = AppState.shared
         s.keyIsSaved = { _ in true }  // the sample has a working model: no Keychain read, no offer
-        s.chatgptSignIn = .missing  // and the Codex CLI is never run for a shot
         s.status = .connected
         s.label = .waiting
         s.mode = .background

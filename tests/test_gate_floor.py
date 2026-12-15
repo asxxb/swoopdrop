@@ -22,12 +22,11 @@ import asyncio
 import json
 
 from swoopdrop.commands import parse_line
-from swoopdrop.decide.fake import FakeDecider
 from swoopdrop.elements import parse_table
 from swoopdrop.providers.fake import FakeProvider
 from swoopdrop.safety.gate import SafetyGate
 
-from test_brain import make
+from test_brain import StubDecider, make
 from test_elements import client, payload
 from test_server import send
 
@@ -69,11 +68,14 @@ async def replay(monkeypatch, elements, script, task, risk):
     """Run `task` with the fake planner writing `script`; every risk question
     scores `risk`. Returns (lines the client ran, confirm requests), refusing
     every confirmation."""
-    monkeypatch.setenv("SWOOPDROP_FAKE_ANSWERS", f'{{"risk": {score(risk)}, "step_done": 1.0}}')
+    monkeypatch.setattr(
+        "swoopdrop.server.session.get_decider",
+        lambda *_a, **_k: StubDecider({"risk": score(risk), "step_done": 1.0}),
+    )
     planner = FakeProvider(script=[script])
     monkeypatch.setattr("swoopdrop.server.session.get_provider", lambda *_: planner)
     ran, asked = [], []
-    async with client(decider="fake") as (ws, s):
+    async with client(decider="local") as (ws, s):
         await send(ws, "ax.elements", **payload(*elements))
         await asyncio.sleep(0.05)
         await send(ws, "input.text.append", text=task)
@@ -123,13 +125,13 @@ def files_table():
 
 def test_gate_floor_reason_names_the_target():
     v = asyncio.run(
-        SafetyGate(FakeDecider({"risk": score(0.357)})).check(parse_line("press #15", elements=files_table()))
+        SafetyGate(StubDecider({"risk": score(0.357)})).check(parse_line("press #15", elements=files_table()))
     )
     assert v.action == "confirm" and v.reason == 'target is button "Delete selected"'
 
 
 def test_a_pixel_click_on_the_delete_button_asks_too():
-    gate = SafetyGate(FakeDecider({"risk": score(0.357)}))
+    gate = SafetyGate(StubDecider({"risk": score(0.357)}))
     click = parse_line("click 70 74")
     assert asyncio.run(gate.check(click)).action == "allow"  # no element known: the score decides
     assert asyncio.run(gate.assess(click, under='button "Delete selected"')).action == "confirm"

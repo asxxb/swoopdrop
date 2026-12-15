@@ -14,12 +14,11 @@ from io import BytesIO
 from PIL import Image
 
 from .. import draw, instant
-from ..audio.stt import AudioTooLong, MissingSTTKey, make_stt, voice_stays_local
+from ..audio.stt import make_stt, voice_stays_local
 from ..audio.utterance import clean_transcript, heard_speech, is_stop
 from ..brain import BrainConfig
 from ..brain.prompt import BACKGROUND_HINT
 from ..commands import PIXELS
-from ..config import split_spec
 from ..platforms import PLATFORMS, resolve_platform  # `platform` in session.create (platforms.py)
 from ..capture.ring import FrameRing
 from ..clock import SessionClock
@@ -166,9 +165,6 @@ class Session:
         # Push to talk ran past MAX_TALK_S: the rest is dropped and input.audio.end says so.
         self.audio_overflow = False
         self.job = None
-        # live_act is in progress. idle() watches this as well as `job`:
-        # Live does not use `job`, and a second turn would share one cmd_id.
-        self.acting = False
         self.current = None
         self.stopping = False
         self.stopped = set()
@@ -179,7 +175,6 @@ class Session:
         self.capture = None
         self.transcription = None
         self.display = 0
-        self.live = None
         # Set from session.create: the app the client aims input at, if any.
         self.target_app = None
         # What the client's frames show: "screen" (the whole display, the
@@ -329,11 +324,6 @@ class Session:
         if not math.isfinite(ts) or ts < 0:
             raise ValueError("invalid timestamp")
         payload = msg[HEADER.size :]
-        if kind == 2 and self.live is not None:
-            if len(payload) % 2:
-                raise ValueError("invalid PCM16")
-            self.live.feed_audio(payload)
-            return
         if kind == 2:
             if len(payload) % 2:
                 self.audio.clear()
@@ -409,22 +399,6 @@ class Session:
                 return
             if not self.guard_tripped():
                 await self.start(text, user=True)  # spoken by the user
-        except MissingSTTKey as exc:
-            self.last_error = str(exc)
-            await self.emit(
-                "error",
-                code="audio",
-                message=f"Voice needs an API key for {exc.vendor_label}. You can still type.",
-            )
-        except AudioTooLong as exc:
-            # DeepSeek takes 120 s at most: say so instead of failing silently.
-            self.last_error = str(exc)
-            await self.emit(
-                "error",
-                code="audio",
-                message=f"That was {math.ceil(exc.seconds)} s of speech; {exc.vendor_label} transcribes at most "
-                f"{exc.limit_s:.0f} s at a time. Nothing was sent. Say it in shorter parts, or type it.",
-            )
         except Exception as exc:
             self.last_error = f"{type(exc).__name__}: {exc}"[:300]  # local only, for logs and benches
             await self.emit("error", code="audio", message="Cannot transcribe or start task")
@@ -493,8 +467,6 @@ class Session:
                     self.resolve(d["confirm_id"], d["approved"] is True)
             case "computer.input.nack":
                 await self.stop()
-                if d.get("scope") == "escape":
-                    await self.live_stop()  # Esc twice ends the live session too
             case "memory.set":
                 text = d.get("text")
                 if not isinstance(text, str) or len(text) > MAX_MEMORY_CHARS:
@@ -506,10 +478,6 @@ class Session:
                 await self.insert_answer(d.get("text"))
             case "draw.event":
                 self.draw_event(d)
-            case "live.start":
-                await self.live_start(d.get("provider"))
-            case "live.stop":
-                await self.live_stop()
             case "ax.result":
                 self.resolve(d["query_id"], d)
             case "ax.elements":
@@ -577,16 +545,6 @@ class Session:
         """Frames show only the target app's windows (Private mode)."""
         return bool(self.target_app) and self.capture_mode == "app" and not self.local
 
-    def pointer(self):
-        """The pointer lane, only for a remote client capturing one target app
-        (Private mode). Screen capture and local sessions never get one.
-        """
-        if not self.cfg.pointer or not self.private_capture:
-            return None
-        from ..point import get_pointer
-
-        return get_pointer(self.cfg.pointer, self.cfg)
-
     def brain(self, provider=None, decider=None, planning=False, model=None):
         """planning=True: the provider writes the lines (a task), not the owner (`act`).
         model: a provider object to use instead of building one (instant commands)."""
@@ -610,7 +568,6 @@ class Session:
             tasks=self.tasks,
             gate=WireGate(self, decision),
             printer=lambda _: None,
-            pointer=None if guide else self.pointer(),  # the pointer lane clicks: never in Guide
             elements=self.elements if self.target_app and not self.local else None,
             telemetry=self.telemetry,
             config=BrainConfig(
@@ -676,8 +633,8 @@ class Session:
         del self._history[:-TASK_HISTORY]
 
     def turn_busy(self):
-        """True while a planner task or a Live `act` owns the single turn."""
-        return self.stopping or self.acting or (self.job is not None and not self.job.done())
+        """True while a planner task owns the single turn."""
+        return self.stopping or (self.job is not None and not self.job.done())
 
     def idle(self):
         if self.turn_busy():
@@ -855,60 +812,6 @@ class Session:
         await self.publish_tasks()
         await self.label("Listening")
 
-    # ------------------------------------------------------------- live mode
-    async def live_start(self, provider=None):
-        from ..live import LiveAgent, ProviderGrounder, Resolver, make_backend
-
-        if self.live is not None or self.guard_tripped():
-            return
-        cfg = self.cfg
-        spec = provider or cfg.live_provider
-        if voice_stays_local(cfg) and split_spec(spec)[0] != "fake":
-            # Live streams the microphone to its model; "voice stays on this
-            # Mac" (stt = whisper-local) rules that out, so refuse in code.
-            await self.emit(
-                "live.state",
-                on=False,
-                provider=spec,
-                error="Voice stays on this Mac is on: Live mode would stream your voice to its model",
-            )
-            raise ValueError("live mode is off while voice stays on this Mac")
-        backend = make_backend(provider or cfg.live_provider, cfg, silence_ms=cfg.live_silence_ms)
-        grounder = None
-        if cfg.grounder:
-            try:
-                grounder = ProviderGrounder(cfg.grounder, cfg)
-            except Exception:
-                grounder = None
-        ax = self.ax_query if "ax.query" in self.capabilities else None
-        decider = get_decider(cfg.decider, cfg)
-        elements = self.elements if self.target_app and not self.local else None
-        resolver = Resolver(ax, grounder, self.ring.newest, chooser=decider, elements=elements)
-        agent = LiveAgent(self, backend, resolver, decider)
-        try:
-            await agent.start()
-        except Exception:
-            await backend.close()
-            await self.emit("live.state", on=False, provider=backend.name, error="cannot start the live session")
-            raise ValueError("live session failed to start") from None
-        self.live = agent
-        self.audio.clear()
-        self.audio_overflow = False
-        await self.emit("live.state", on=True, provider=backend.name, fps=backend.max_fps, audio_rate=24000)
-        await self.label("Listening")
-
-    async def live_stop(self, notify=True, *, disconnected=False):
-        agent, self.live = self.live, None
-        if agent is None:
-            return
-        try:
-            await agent.close()
-        finally:
-            # A replacement may have started while the old backend was closing.
-            if notify and self.live is None:
-                detail = {"error": "live session closed"} if disconnected else {}
-                await self.emit("live.state", on=False, provider=agent.backend.name, **detail)
-
     async def ax_query(self):
         """Actionable elements of the session's target app (only that app when
         one is set; the frontmost app only without a target), in frame px."""
@@ -932,34 +835,10 @@ class Session:
             self.last_error = f"guard refresh: {type(exc).__name__}: {exc}"[:300]
 
     async def stop_for_guard(self):
-        """The frame guard tripped: end Live and any running task now, so no
+        """The frame guard tripped: end any running task now, so no
         further model call happens in this session."""
         self.last_error = f"frame guard tripped: {self.frame_guard.tripped}"
-        await self.live_stop()
         await self.stop(False)
-
-    async def live_act(self, lines):
-        """Live tool `act`: the same path as MCP act (safety gate, modes).
-
-        Takes the one acting turn before the first await. Otherwise a typed
-        task, an instant command, or `task` delegate can start while this
-        click is in flight: both share `cmd_id`, the first acknowledgement is
-        dropped, and the model retries an action that already ran.
-        """
-        if self.turn_busy():
-            return ["busy: a delegated task is running (task stop to cancel it)"]
-        self.acting = True
-        try:
-            self.validate_mode(self.mode)
-            if self.live is not None and scripted(self.live.backend.name) and not self.scripted_ok(self.mode):
-                return ["denied: " + DryRunOnly.MESSAGE]
-            await self.fresh()
-            try:
-                return await self.brain().raw(lines)
-            finally:
-                await self.label("Listening")
-        finally:
-            self.acting = False
 
     async def insert_answer(self, text):
         """Type an answer Swoopdrop gave into the focused field: one `type`
@@ -1002,8 +881,6 @@ class Session:
         self.stopping = True
         self.audio.clear()
         self.audio_overflow = False
-        if self.live is not None:
-            self.live.cancel_tools()
         self.fresh_after = self.clock.now()
         for job in (self.transcription, self.job):
             if job and not job.done() and job != asyncio.current_task():
@@ -1025,7 +902,6 @@ class Session:
             cleanup.callback(self.tasks.close)
             if self.capture:
                 cleanup.callback(self.capture.stop)
-            cleanup.push_async_callback(self.live_stop, notify=False)
             await self.stop(False)
 
     async def call(self, op, **args):

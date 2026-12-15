@@ -304,28 +304,24 @@ struct OnboardingView: View {
 
     // MARK: - 2. Model
 
-    enum ModelKind { case chatgpt, openai, other, local, demo }
-    static let otherProviders = ["OpenRouter", "Anthropic", "Gemini"]
+    enum ModelKind { case compatible, local, demo }
 
     var kind: ModelKind {
         switch state.provider {
-        case ChatGPTPlan.providerName: return .chatgpt
-        case "OpenAI": return .openai
         case "Local": return .local
         case "Demo": return .demo
-        default: return .other
+        default: return .compatible
         }
     }
 
     var chosen: BrainLaunch.Provider { BrainLaunch.provider(named: state.provider) }
     var hasKey: Bool { chosen.keyAccount.map { state.keyIsSaved($0) } ?? true }
 
-    /// Who receives data with this provider, from the same rule as the
-    /// disclosure (Live off, as it is during setup).
+    /// Who receives data with this provider, from the same rule as the disclosure.
     func dataLine(_ provider: String) -> String {
         let model = provider == state.provider ? state.model : BrainLaunch.provider(named: provider).defaultModel
-        let r = Disclosure.recipients(provider: provider, model: model, liveProvider: nil,
-                                      openAIKey: state.keyIsSaved("OPENAI_API_KEY"),
+        let r = Disclosure.recipients(provider: provider, model: model,
+                                      apiKey: state.keyIsSaved("OPENAI_COMPATIBLE_API_KEY"),
                                       localBaseURL: state.localBaseURL, voiceLocal: state.voiceStaysLocal)
         return r.isEmpty ? "Data stays on this Mac" : "Data goes to \(Disclosure.list(r))"
     }
@@ -336,49 +332,25 @@ struct OnboardingView: View {
         if state.provider != before { keyDraft = KeychainDraft() }
     }
 
-    var otherName: String { kind == .other ? state.provider : "OpenRouter" }
-
     /// Under the Demo model. Not "nothing leaves this Mac": with a saved key,
-    /// speech to text and the safety check still go to that company.
+    /// speech to text may still use the configured server unless Voice stays on this Mac.
     static let demoLine = "Demo runs on this Mac and never acts. It shows a plan and where it would act. Pick a real model to get work done."
 
     @ViewBuilder var modelStep: some View {
         let cols = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
         LazyVGrid(columns: cols, alignment: .leading, spacing: 12) {
-            OBChoiceCard(icon: "bubble.left.and.text.bubble.right.fill", title: "ChatGPT plan",
-                         line: state.chatgptSignIn.usable || kind == .chatgpt
-                            ? "Your ChatGPT subscription, through the Codex CLI. No API key."
-                            : state.chatgptSignIn.summary,
-                         footnote: dataLine(ChatGPTPlan.providerName), selected: kind == .chatgpt,
-                         enabled: kind == .chatgpt || state.chatgptSignIn.usable) { pick(ChatGPTPlan.providerName) }
-                .disabled(kind != .chatgpt && !state.chatgptSignIn.usable)
-            OBChoiceCard(icon: "key.fill", title: "OpenAI key", line: "Your own API key, kept in the Keychain.",
-                         footnote: dataLine("OpenAI"), selected: kind == .openai) { pick("OpenAI") }
-            OBChoiceCard(icon: "square.grid.2x2.fill", title: "Other providers", line: "OpenRouter, Anthropic or Gemini, with your key.",
-                         footnote: dataLine(otherName), selected: kind == .other) { pick(otherName) }
+            OBChoiceCard(icon: "key.fill", title: "OpenAI-compatible", line: "Any OpenAI-compatible API key, kept in the Keychain.",
+                         footnote: dataLine("OpenAI-compatible"), selected: kind == .compatible) { pick("OpenAI-compatible") }
             OBChoiceCard(icon: "desktopcomputer", title: "Fully local", line: "Ollama on this Mac. No key, no cloud.",
                          footnote: dataLine("Local"), selected: kind == .local) { pick("Local") }
         }
         modelDetail.padding(.top, 14)
-            // Look for a signed-in Codex CLI only when this page shows (runs `codex login status`).
-            .onAppear { if state.chatgptSignIn == .unchecked && !isStatic { state.checkChatGPTPlan() } }
     }
 
     @ViewBuilder var modelDetail: some View {
         VStack(alignment: .leading, spacing: 10) {
             switch kind {
-            case .chatgpt:
-                HStack(spacing: 10) {
-                    OBStatusTag(on: state.chatgptSignIn.usable, onText: "Signed in", offText: "Not signed in")
-                    Text(state.chatgptSignIn.summary).font(.callout).foregroundStyle(OB.ink2)
-                    Button("Check again") { state.checkChatGPTPlan() }.buttonStyle(OBTextButton(accent: true))
-                        .obControl("Check again", hint: "Asks the Codex CLI again whether it is signed in")
-                }
-            case .openai, .other:
-                if kind == .other {
-                    OBSegments(label: "Provider", options: Self.otherProviders.map { ($0, $0) },
-                               selection: Binding(get: { state.provider }, set: { pick($0) }))
-                }
+            case .compatible:
                 keyRow
             case .local:
                 Text("Install Ollama and pull the model once. Swoopdrop never downloads it for you.")
@@ -391,7 +363,7 @@ struct OnboardingView: View {
                 }
             }
             HStack(spacing: 10) {
-                if kind == .openai || kind == .other || kind == .local { modelRow }
+                if kind == .compatible || kind == .local { modelRow }
                 Spacer(minLength: 0)
                 if kind != .demo {
                     Button("Just looking? Use the Demo model") { pick("Demo") }
@@ -603,8 +575,8 @@ struct OnboardingView: View {
                                selection: Binding(get: { state.voiceLocal }, set: { state.setVoiceLocal($0) }))
                 }
                 Text(state.voiceLocal
-                     ? "Whisper on this Mac turns speech into text. Set it up once (README: Voice that stays on your Mac). Live stays off."
-                     : "Your voice is sent with your request, to the companies on the previous screen.")
+                     ? "Whisper on this Mac turns speech into text."
+                     : "Your voice is sent with your request, to the server on the previous screen.")
                     .font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
             }
 
@@ -613,30 +585,16 @@ struct OnboardingView: View {
                          isOn: $state.voiceOn, hint: "Turns spoken replies on or off. Answers stay written on screen either way.")
                 if state.voiceOn {
                     HStack(spacing: 12) {
-                        Text("Voice").font(.system(.body, weight: .semibold)).foregroundStyle(OB.ink).frame(width: 130, alignment: .leading)
-                        OBSegments(label: "Reply voice", options: [(SpeechSettings.Engine.system, "On this Mac"), (.openai, "OpenAI")],
-                                   selection: Binding(get: { state.voiceEngine }, set: { e in
-                                       state.voiceEngine = e
-                                       state.voiceName = ""
-                                   }))
-                    }
-                    HStack(spacing: 12) {
                         Button { state.playTestReply() } label: {
                             Label("Play a test reply", systemImage: "speaker.wave.2.fill").labelStyle(.titleAndIcon)
                         }
                         .buttonStyle(OBSecondaryButton())
                         .obControl("Play a test reply", hint: "Speaks one sample line in the chosen voice. No microphone needed.")
-                        Text(voiceNote).font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
+                        Text("Spoken on this Mac. Nothing leaves it.").font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
         }
-    }
-
-    var voiceNote: String {
-        if state.voiceEngine == .system { return "Spoken on this Mac. Nothing leaves it." }
-        return state.keyIsSaved("OPENAI_API_KEY")
-            ? "Each reply's text goes to OpenAI." : "Needs an OpenAI key. Until then it speaks on this Mac."
     }
 
     // MARK: - 6. Modes

@@ -73,10 +73,10 @@
         "type": {"enum": [
           "session.create", "input.text.append", "input.audio.end", "computer.command.results", "computer.input.nack",
           "task.activate", "task.dismiss", "task.finish", "confirm.reply", "client.state", "media.frame.meta",
-          "live.start", "live.stop", "ax.result", "ax.elements", "memory.set", "answer.insert", "draw.event",
+          "ax.result", "ax.elements", "memory.set", "answer.insert", "draw.event",
           "session.created", "computer.label.updated", "computer.commands", "computer.safety.started",
           "computer.safety.finished", "confirm.request", "ink.draw", "say", "task.updated", "clock.report", "error",
-          "live.state", "live.transcript", "live.activity", "ax.query"
+          "ax.query"
         ]},
         "id": {"type": "string", "minLength": 1, "maxLength": 128},
         "session": {"type": ["string", "null"], "maxLength": 128},
@@ -93,8 +93,6 @@
         {"if": {"properties": {"type": {"const": "confirm.reply"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/ConfirmReply"}}}},
         {"if": {"properties": {"type": {"const": "client.state"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/ClientState"}}}},
         {"if": {"properties": {"type": {"const": "media.frame.meta"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/FrameMeta"}}}},
-        {"if": {"properties": {"type": {"const": "live.start"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/LiveStart"}}}},
-        {"if": {"properties": {"type": {"const": "live.stop"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/Empty"}}}},
         {"if": {"properties": {"type": {"const": "ax.result"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/AXResult"}}}},
         {"if": {"properties": {"type": {"const": "ax.elements"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/AXElements"}}}},
         {"if": {"properties": {"type": {"const": "memory.set"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/MemorySet"}}}},
@@ -110,9 +108,6 @@
         {"if": {"properties": {"type": {"const": "task.updated"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/TaskUpdated"}}}},
         {"if": {"properties": {"type": {"const": "clock.report"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/ClockReport"}}}},
         {"if": {"properties": {"type": {"const": "error"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/Error"}}}},
-        {"if": {"properties": {"type": {"const": "live.state"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveState"}}}},
-        {"if": {"properties": {"type": {"const": "live.transcript"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveTranscript"}}}},
-        {"if": {"properties": {"type": {"const": "live.activity"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveActivity"}}}},
         {"if": {"properties": {"type": {"const": "ax.query"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/AXQuery"}}}}
       ]
     },
@@ -121,7 +116,7 @@
       "required": ["type", "id", "session", "ts", "data"]
     },
     "Empty": {
-      "x-events": ["input.audio.end", "live.stop"], "x-direction": "client-to-brain",
+      "x-events": ["input.audio.end"], "x-direction": "client-to-brain",
       "type": "object", "additionalProperties": false, "properties": {},
       "examples": [{}]
     },
@@ -267,12 +262,6 @@
         "windows": {"type": "integer", "minimum": 0}
       },
       "examples": [{"seq": 17, "width": 1280, "height": 800, "display": 1, "scale": 2, "changed_rect": []}]
-    },
-    "LiveStart": {
-      "x-events": ["live.start"], "x-direction": "client-to-brain", "x-swift": "LiveStart",
-      "type": "object", "additionalProperties": false,
-      "properties": {"provider": {"type": ["string", "null"]}},
-      "examples": [{}]
     },
     "AXElement": {
       "x-swift": "AXElementInfo", "x-direction": "client-to-brain",
@@ -437,30 +426,6 @@
       "type": "object", "required": ["code", "message"], "additionalProperties": false,
       "properties": {"code": {"type": "string"}, "message": {"type": "string"}},
       "examples": [{"code": "dry_run_only", "message": "a scripted model plans in dry-run only"}]
-    },
-    "LiveState": {
-      "x-events": ["live.state"], "x-direction": "brain-to-client", "x-swift": "LiveState",
-      "type": "object", "required": ["on"], "additionalProperties": false,
-      "properties": {
-        "on": {"type": "boolean"},
-        "provider": {"type": ["string", "null"]},
-        "fps": {"type": ["number", "null"]},
-        "audio_rate": {"type": "integer"},
-        "error": {"type": "string"}
-      },
-      "examples": [{"on": true, "provider": "fake-live", "fps": 1, "audio_rate": 24000}]
-    },
-    "LiveTranscript": {
-      "x-events": ["live.transcript"], "x-direction": "brain-to-client", "x-swift": "LiveTranscript",
-      "type": "object", "required": ["role", "text"], "additionalProperties": false,
-      "properties": {"role": {"enum": ["user", "agent"]}, "text": {"type": "string"}, "final": {"type": "boolean"}},
-      "examples": [{"role": "agent", "text": "Opening the search field", "final": false}]
-    },
-    "LiveActivity": {
-      "x-events": ["live.activity"], "x-direction": "brain-to-client", "x-swift": "LiveActivity",
-      "type": "object", "required": ["who", "active"], "additionalProperties": false,
-      "properties": {"who": {"enum": ["user", "agent"]}, "active": {"type": "boolean"}, "interrupted": {"type": "boolean"}},
-      "examples": [{"who": "agent", "active": false, "interrupted": true}]
     },
     "AXQuery": {
       "x-events": ["ax.query"], "x-direction": "brain-to-client", "x-swift": "AXQuery",

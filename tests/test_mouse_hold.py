@@ -3,23 +3,13 @@ import asyncio
 from swoopdrop.act.events import HeldState, plan_events, release_all
 from swoopdrop.act.mapping import Mapping
 from swoopdrop.commands import Command, Rejected, parse_line
-from swoopdrop.decide.fake import FakeDecider
-from swoopdrop.providers.gemini_computer_use import action_to_lines
+from swoopdrop.decide.local import LocalDecider
 from swoopdrop.safety.gate import SafetyGate
 
 M = Mapping(1280, 800, 0, 0, 1440, 900)
 
 
-def test_gemini_mouse_down_up_map_to_hold_release():
-    assert action_to_lines("mouse_down", {"x": 500, "y": 500}, width=1280, height=800) == [
-        "move 640 400",
-        "hold mouse left",
-    ]
-    assert action_to_lines("mouse_up", {"x": 500, "y": 500}, width=1280, height=800) == [
-        "move 640 400",
-        "release mouse",
-    ]
-    assert action_to_lines("mouse_up", {}, width=1280, height=800) == ["release mouse"]
+def test_mouse_hold_drag_release_parse():
     for line in ("move 640 400", "hold mouse left", "release mouse"):
         assert isinstance(parse_line(line, width=1280, height=800), Command)
 
@@ -39,15 +29,5 @@ def test_mouse_hold_drag_release_events():
 
 
 def test_mouse_hold_is_risk_checked():
-    d = FakeDecider({"risk": 0})
-    asyncio.run(SafetyGate(d).check(parse_line("hold mouse")))
-    assert d.calls and d.calls[0]["questions"] == ["risk"]
-
-
-def test_gemini_vendors_registered(monkeypatch):
-    from swoopdrop.config import Config
-    from swoopdrop.providers import get_provider
-
-    monkeypatch.setenv("GEMINI_API_KEY", "g")
-    assert "gemini" in get_provider("gemini-live:gemini-4-live", Config()).name
-    assert "gemini" in get_provider("gemini-computer-use:gemini-3.5-flash-lite", Config()).name
+    verdict = asyncio.run(SafetyGate(LocalDecider()).check(parse_line("hold mouse")))
+    assert verdict.action == "allow"

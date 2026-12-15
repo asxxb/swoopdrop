@@ -338,9 +338,9 @@ def test_a_very_fast_speaker_does_not_crash_the_session(offline, whisper, monkey
     assert offline == []
 
 
-def test_cloud_speech_names_openai_and_sends_the_audio_once(offline, monkeypatch):  # noqa: F811
-    """Check 2 offline: with the default cloud speech-to-text the brain says
-    the audio goes to OpenAI (doctor, before anything is sent), reports
+def test_compatible_speech_names_endpoint_and_sends_the_audio_once(offline, monkeypatch):  # noqa: F811
+    """Check 2 offline: with the default openai-compatible speech-to-text the brain says
+    the audio goes to the configured endpoint (doctor, before anything is sent), reports
     voice_local false, and transcribes each request with one call."""
     from swoopdrop.cli import voice_check
 
@@ -353,10 +353,10 @@ def test_cloud_speech_names_openai_and_sends_the_audio_once(offline, monkeypatch
     monkeypatch.setattr(
         "swoopdrop.audio.stt.client", lambda base_url="": httpx.AsyncClient(transport=httpx.MockTransport(handler))
     )
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-0000000000000000")
-    cfg = Config(provider="fake:scripted", decider="local", stt="openai:gpt-4o-mini-transcribe", stt_language="en")
+    monkeypatch.setenv("OPENAI_COMPATIBLE_API_KEY", "sk-test-0000000000000000")
+    cfg = Config(provider="fake:scripted", decider="local", stt="openai-compatible:", stt_language="en")
     line, _ = voice_check(cfg)
-    assert "sent to https://api.openai.com/v1" in line and posts == []
+    assert "sent to http://localhost:8000/v1" in line and posts == []
 
     async def body(c, created, planner):
         assert created["voice_local"] is False
@@ -368,5 +368,5 @@ def test_cloud_speech_names_openai_and_sends_the_audio_once(offline, monkeypatch
         assert c.of("task.updated")[0]["title"] == RECORDED["en_open_type"]
 
     wire(cfg, body, monkeypatch)
-    assert posts == ["https://api.openai.com/v1/audio/transcriptions"]
+    assert posts == ["http://localhost:8000/v1/audio/transcriptions"]
     assert offline == []

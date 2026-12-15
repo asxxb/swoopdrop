@@ -1,8 +1,0 @@
-{
-  "about": "Models that passed the Swoopdrop benchmark (item 395). swoopdrop models marks them 'tested with Swoopdrop'. Add an id only after it passes the benchmark.",
-  "updated": "2026-12-15",
-  "models": {
-    "openrouter": [],
-    "vercel": []
-  }
-}

@@ -74,11 +74,11 @@ import Testing
     }
 
     @Test(.enabled(if: KeysEndToEndTests.enabled)) func demoThenRealProviderThroughTheKeychain() throws {
-        let key = try #require(Self.env["OPENROUTER_API_KEY"])
+        let key = try #require(Self.env["OPENAI_COMPATIBLE_API_KEY"])
         let saved = KeychainStore.service
         KeychainStore.service = "com.swoopdrop.test.\(UUID().uuidString)"
         defer {
-            KeychainStore.delete(account: "OPENROUTER_API_KEY")
+            KeychainStore.delete(account: "OPENAI_COMPATIBLE_API_KEY")
             KeychainStore.service = saved
         }
         let b = BrainProcess()
@@ -88,26 +88,25 @@ import Testing
         defer { b.stop() }
         let port = BrainProcessTests().freePort()
         let jpeg = try fixtureJPEG()
-        let live = LiveProviders.appDefault
 
         // 1. Keyless demo, as a new user's first dry run.
         let demo = BrainProcessTests().ensure(b, port: port, spec: BrainLaunch.spec(provider: "Demo", model: ""),
-                                              keys: { KeychainStore.keys(for: BrainLaunch.brainKeyAccounts(provider: "Demo", liveProvider: live)) })
+                                              keys: { KeychainStore.keys(for: BrainLaunch.brainKeyAccounts(provider: "Demo")) })
         #expect(demo == .started, "log: \(b.logTail())")
         let demoOut = try dryRun(port: port, text: "show me a dry run", jpeg: jpeg)
         #expect(demoOut.contains("'state': 'done'"), "demo client: \(demoOut.suffix(1500))")
 
         // 2. The user pastes a key (Onboarding/Settings: KeychainStore.save, then brainSettingsChanged).
-        #expect(KeychainStore.save(key, account: "OPENROUTER_API_KEY"))
-        let spec = BrainLaunch.spec(provider: "OpenRouter", model: "")
+        #expect(KeychainStore.save(key, account: "OPENAI_COMPATIBLE_API_KEY"))
+        let spec = BrainLaunch.spec(provider: "OpenAI-compatible", model: "")
         let real = BrainProcessTests().ensure(b, port: port, spec: spec,
-                                              keys: { KeychainStore.keys(for: BrainLaunch.brainKeyAccounts(provider: "OpenRouter", liveProvider: live)) })
+                                              keys: { KeychainStore.keys(for: BrainLaunch.brainKeyAccounts(provider: "OpenAI-compatible")) })
         #expect(real == .started && b.spec == spec, "log: \(b.logTail())")
-        #expect(b.logTail().contains("uses OPENROUTER_API_KEY, from Swoopdrop.app (Keychain)"), "log: \(b.logTail())")
+        #expect(b.logTail().contains("uses OPENAI_COMPATIBLE_API_KEY, from Swoopdrop.app (Keychain)"), "log: \(b.logTail())")
         let realOut = try dryRun(port: port, text: "Find the blue Search button and say what it does. Dry run: change nothing.", jpeg: jpeg)
         #expect(realOut.contains("'state': 'done'"), "real client: \(realOut.suffix(2000))")
         #expect(realOut.contains("say ") || realOut.contains("computer.commands"), "the model answered: \(realOut.suffix(2000))")
-        #expect(!realOut.contains("HTTP 401") && !realOut.contains("needs OPENROUTER_API_KEY"))
+        #expect(!realOut.contains("HTTP 401") && !realOut.contains("needs OPENAI_COMPATIBLE_API_KEY"))
 
         // 3. The key never shows up in what the brain or the client wrote.
         let log = b.logTail(bytes: 200_000)

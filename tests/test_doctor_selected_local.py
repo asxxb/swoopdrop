@@ -19,23 +19,14 @@ MODELS = {"object": "list", "data": [{"id": "m"}]}
 
 
 def _clear_keys(monkeypatch):
-    for name in (
-        "OPENAI_API_KEY",
-        "ANTHROPIC_API_KEY",
-        "CLAUDE_API_KEY",
-        "GEMINI_API_KEY",
-        "GOOGLE_API_KEY",
-        "OPENROUTER_API_KEY",
-        "TYPESAFE_API_KEY",
-    ):
-        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("OPENAI_COMPATIBLE_API_KEY", raising=False)
 
 
 def _doctor(monkeypatch, capsys, tmp_path, provider: str, handler) -> str:
     """Run `swoopdrop doctor` end to end with the OS checks stubbed and the local servers mocked."""
     _clear_keys(monkeypatch)
     # Voice is set up (its default needs this key), so only the planner is checked.
-    monkeypatch.setenv("OPENAI_API_KEY", "x")
+    monkeypatch.setenv("OPENAI_COMPATIBLE_API_KEY", "x")
     monkeypatch.chdir(tmp_path)
     toml = tmp_path / "swoopdrop.toml"
     toml.write_text(f'provider = "{provider}"\ndecider = "local"\n')
@@ -44,8 +35,6 @@ def _doctor(monkeypatch, capsys, tmp_path, provider: str, handler) -> str:
     monkeypatch.setattr(cli, "_perm_checks", lambda: ALL_OK)
     monkeypatch.setattr(cli, "app_selection", lambda: (None, None))
     monkeypatch.setattr(cli, "_port_open", lambda host, port: True)
-    monkeypatch.setattr(cli, "pointer_check", lambda cfg: ("ok", None))
-    monkeypatch.setattr(cli, "chatgpt_plan_check", lambda cfg: ("not used", None))
     assert main(["doctor", "--config", str(toml)]) == 0
     return capsys.readouterr().out
 
@@ -95,18 +84,18 @@ def test_doctor_fix_names_the_server_and_another_local_one(monkeypatch):
 
 
 def test_doctor_flags_selected_local_server_even_with_another_local_up_and_a_key(monkeypatch):
-    # Another local server lists models and a cloud key is set: neither runs the selected model.
+    # Another local server lists models and a key is set: neither runs the selected model.
     _clear_keys(monkeypatch)
-    monkeypatch.setenv("OPENROUTER_API_KEY", "x")
-    fixes = doctor_fixes(ALL_OK, {"openrouter"}, {"ollama", "vllm"}, Config(provider="lmstudio:qwen", decider="local"))
+    monkeypatch.setenv("OPENAI_COMPATIBLE_API_KEY", "x")
+    fixes = doctor_fixes(ALL_OK, {"openai-compatible"}, {"ollama", "vllm"}, Config(provider="lmstudio:qwen", decider="local"))
     assert len(fixes) == 1 and "LM Studio" in fixes[0] and "--provider ollama:" in fixes[0]
 
 
 def test_doctor_fix_for_unreachable_local_provider_with_a_key_for_another(monkeypatch):
     _clear_keys(monkeypatch)
-    monkeypatch.setenv("OPENROUTER_API_KEY", "x")
-    fixes = doctor_fixes(ALL_OK, {"openrouter"}, set(), Config(provider="vllm:qwen", decider="local"))
-    assert len(fixes) == 1 and "vLLM" in fixes[0] and "--provider openrouter:" in fixes[0]
+    monkeypatch.setenv("OPENAI_COMPATIBLE_API_KEY", "x")
+    fixes = doctor_fixes(ALL_OK, {"openai-compatible"}, set(), Config(provider="vllm:qwen", decider="local"))
+    assert len(fixes) == 1 and "vLLM" in fixes[0] and "--provider openai-compatible:" in fixes[0]
 
 
 def test_local_servers_with_no_models_are_not_up():

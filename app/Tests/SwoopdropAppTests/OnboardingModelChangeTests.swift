@@ -29,11 +29,11 @@ import Testing
     #expect(state.provider == "Demo")
     #expect(applied == 2)
 
-    state.chooseModel("Anthropic")
+    state.chooseModel("OpenAI-compatible")
     #expect(applied == 3)
 
     // The same provider again changes nothing and restarts nothing.
-    state.chooseModel("Anthropic")
+    state.chooseModel("OpenAI-compatible")
     #expect(applied == 3)
 }
 
@@ -59,7 +59,7 @@ import Testing
     guard let store = UserDefaults(suiteName: suite) else { return }
     store.removePersistentDomain(forName: suite)
     defer { store.removePersistentDomain(forName: suite) }
-    store.set("OpenAI", forKey: "provider")  // an install from before, never touched voice
+    store.set("OpenAI-compatible", forKey: "provider")  // an install from before, never touched voice
     #expect(!AppState(store: store).voiceOn)
     store.set(true, forKey: "voiceOn")  // someone who turned it on keeps it
     #expect(AppState(store: store).voiceOn)

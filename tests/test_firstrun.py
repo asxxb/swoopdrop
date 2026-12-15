@@ -40,24 +40,13 @@ ALL_OK = [
 
 
 def _clear_keys(monkeypatch):
-    for name in (
-        "OPENAI_API_KEY",
-        "ANTHROPIC_API_KEY",
-        "CLAUDE_API_KEY",
-        "GEMINI_API_KEY",
-        "GOOGLE_API_KEY",
-        "OPENROUTER_API_KEY",
-        "DEEPSEEK_API_KEY",
-        "TYPESAFE_API_KEY",
-    ):
-        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("OPENAI_COMPATIBLE_API_KEY", raising=False)
 
 
 def test_doctor_all_good(monkeypatch):
     _clear_keys(monkeypatch)
-    monkeypatch.setenv("OPENROUTER_API_KEY", "x")
-    monkeypatch.setenv("OPENAI_API_KEY", "x")
-    assert doctor_fixes(ALL_OK, {"openrouter", "openai"}, set(), Config()) == []
+    monkeypatch.setenv("OPENAI_COMPATIBLE_API_KEY", "x")
+    assert doctor_fixes(ALL_OK, {"openai-compatible"}, set(), Config()) == []
     assert doctor_notes(Config()) == []
 
 
@@ -72,14 +61,7 @@ def test_doctor_explains_missing_permissions_and_keys(monkeypatch):
     assert "Microphone is blocked for Terminal" in text
     assert "No model is reachable" in text and "fake:demo" in text
     assert not any("MISSING" in f for f in fixes)
-    assert "offline 'local' checker" in doctor_notes(Config())[0]
-
-
-def test_doctor_points_to_a_model_you_have_a_key_for(monkeypatch):
-    _clear_keys(monkeypatch)
-    monkeypatch.setenv("GEMINI_API_KEY", "x")
-    fixes = doctor_fixes(ALL_OK, {"gemini"}, set(), Config(provider="anthropic:claude-haiku-5-5"))
-    assert any("needs ANTHROPIC_API_KEY" in f and "--provider gemini:" in f for f in fixes)
+    assert doctor_notes(Config()) == []
 
 
 def test_doctor_local_server_counts_as_a_model(monkeypatch):
@@ -93,42 +75,28 @@ def test_serve_falls_back_to_local_decider(monkeypatch):
     cfg = Config(provider="fake:demo", decider="openai:gpt-6-luna")
     notes = serve_notes(cfg)
     assert cfg.decider == "local" and len(notes) == 1 and "offline" in notes[0]
-    cfg = Config(provider="openrouter:google/gemini-3.1-flash-lite", decider="local")
-    assert "OPENROUTER_API_KEY" in serve_notes(cfg)[0]
-
-
-def test_serve_dictates_with_deepseek_only_when_it_is_the_planner(monkeypatch):
-    _clear_keys(monkeypatch)
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "x")
-    cfg = Config(provider="deepseek:deepseek-flash", decider="local")
-    assert any("deepseek:asr" in n for n in serve_notes(cfg)) and cfg.stt == "deepseek:asr"
-    other = Config(provider="fake:demo", decider="local")  # voice never goes to a vendor the app did not name
-    serve_notes(other)
-    assert other.stt == Config().stt
-    monkeypatch.setenv("OPENAI_API_KEY", "x")
-    cfg = Config(provider="deepseek:deepseek-flash", decider="local")
-    serve_notes(cfg)
-    assert cfg.stt == Config().stt
+    cfg = Config(provider="openai-compatible:default", decider="local")
+    assert "OPENAI_COMPATIBLE_API_KEY" in serve_notes(cfg)[0]
 
 
 def test_serve_says_where_the_key_came_from(monkeypatch):
     _clear_keys(monkeypatch)
-    monkeypatch.setenv("OPENROUTER_API_KEY", FAKE_OR_KEY)
-    monkeypatch.setenv("SWOOPDROP_APP_KEYS", "OPENROUTER_API_KEY")
-    notes = serve_notes(Config(provider="openrouter:x/y", decider="local"))
-    assert notes == ["model openrouter:x/y uses OPENROUTER_API_KEY, from Swoopdrop.app (Keychain)"]
+    monkeypatch.setenv("OPENAI_COMPATIBLE_API_KEY", FAKE_OR_KEY)
+    monkeypatch.setenv("SWOOPDROP_APP_KEYS", "OPENAI_COMPATIBLE_API_KEY")
+    notes = serve_notes(Config(provider="openai-compatible:x/y", decider="local"))
+    assert notes == ["model openai-compatible:x/y uses OPENAI_COMPATIBLE_API_KEY, from Swoopdrop.app (Keychain)"]
     assert not any("sk-or" in n for n in notes)
     monkeypatch.delenv("SWOOPDROP_APP_KEYS")
-    assert serve_notes(Config(provider="openrouter:x/y", decider="local"))[0].endswith("from this environment")
+    assert serve_notes(Config(provider="openai-compatible:x/y", decider="local"))[0].endswith("from this environment")
 
 
 def test_serve_without_key_says_who_should_supply_it(monkeypatch):
     _clear_keys(monkeypatch)
     monkeypatch.setenv("SWOOPDROP_APP_KEYS", "")  # started by the app, nothing saved
-    assert "not saved in Swoopdrop.app" in serve_notes(Config(provider="openrouter:x/y", decider="local"))[0]
+    assert "not saved in Swoopdrop.app" in serve_notes(Config(provider="openai-compatible:x/y", decider="local"))[0]
     monkeypatch.delenv("SWOOPDROP_APP_KEYS")  # started by hand
-    note = serve_notes(Config(provider="openrouter:x/y", decider="local"))[0]
-    assert "export OPENROUTER_API_KEY=" in note and "reach only the brain the app starts" in note
+    note = serve_notes(Config(provider="openai-compatible:x/y", decider="local"))[0]
+    assert "export OPENAI_COMPATIBLE_API_KEY=" in note and "reach only the brain the app starts" in note
 
 
 class _Run:
@@ -147,21 +115,21 @@ class _Run:
 def test_doctor_names_the_selected_model_and_its_key(monkeypatch):
     _clear_keys(monkeypatch)
     monkeypatch.setenv("SWOOPDROP_KEYCHAIN_SERVICE", "com.swoopdrop.test")
-    run = _Run("OpenRouter", True)
+    run = _Run("OpenAI-compatible", True)
     app = app_selection(run)
-    assert app == ("OpenRouter", True)
+    assert app == ("OpenAI-compatible", True)
     keychain_call = run.calls[1]
     assert keychain_call[:2] == ["/usr/bin/security", "find-generic-password"]
     assert "-w" not in keychain_call and "-g" not in keychain_call  # never reads the secret
     assert keychain_call[keychain_call.index("-s") + 1] == "com.swoopdrop.test"
-    lines = selected_key_report(Config(provider="openrouter:x/y"), *app)
-    assert lines[0] == "Selected model: openrouter:x/y. Its key OPENROUTER_API_KEY is NOT set in this terminal."
+    lines = selected_key_report(Config(provider="openai-compatible:x/y"), *app)
+    assert lines[0] == "Selected model: openai-compatible:x/y. Its key OPENAI_COMPATIBLE_API_KEY is NOT set in this terminal."
     assert "saved in the Keychain" in lines[1] and "only to the brain the app starts" in lines[1]
 
-    monkeypatch.setenv("OPENROUTER_API_KEY", FAKE_OR_KEY)
-    lines = selected_key_report(Config(provider="openrouter:x/y"), *app_selection(_Run("OpenRouter", False)))
-    assert "available here (from $OPENROUTER_API_KEY)" in lines[0]
-    assert "no OPENROUTER_API_KEY is saved in the app" in lines[1]
+    monkeypatch.setenv("OPENAI_COMPATIBLE_API_KEY", FAKE_OR_KEY)
+    lines = selected_key_report(Config(provider="openai-compatible:x/y"), *app_selection(_Run("OpenAI-compatible", False)))
+    assert "available here (from $OPENAI_COMPATIBLE_API_KEY)" in lines[0]
+    assert "no OPENAI_COMPATIBLE_API_KEY is saved in the app" in lines[1]
     assert not any("sk-or" in line for line in lines)
 
     assert selected_key_report(Config(provider="fake:demo"), *app_selection(_Run("Demo", True))) == [
@@ -188,18 +156,6 @@ def test_brain_exits_when_the_app_closes_its_stdin(monkeypatch):
 def test_serve_parser_accepts_provider_flags():
     args = build_parser().parse_args(["serve", "--port", "9999", "--provider", "fake:demo", "--decider", "local"])
     assert args.port == 9999 and args.provider == "fake:demo"
-
-
-def test_serve_treats_off_and_none_pointer_as_disabled(monkeypatch, capsys):
-    async def fake_serve(*args, **kwargs):
-        return None
-
-    monkeypatch.setattr("swoopdrop.server.serve", fake_serve)
-    for value in ("off", "none"):
-        args = build_parser().parse_args(["serve", "--provider", "fake:demo", "--decider", "local", "--pointer", value])
-        assert args.func(args) in (None, 0)
-    captured = capsys.readouterr()
-    assert "unknown pointer" not in captured.err and captured.out.count("brain listening on") == 2
 
 
 def test_demo_script_is_valid_and_harmless():
@@ -292,7 +248,7 @@ def test_scripted_model_never_acts_outside_dry_run(mode):
 
 def test_per_task_scripted_provider_refused_outside_dry_run():
     async def run():
-        async with _session(Config(provider="openrouter:some/model", decider="local"), "background") as (_, s):
+        async with _session(Config(provider="openai-compatible:some/model", decider="local"), "background") as (_, s):
             with pytest.raises(DryRunOnly):
                 await s.call("run_task", text="hi", provider="fake:demo")
             assert s.job is None
@@ -334,20 +290,5 @@ def test_cli_live_without_a_terminal_aborts_cleanly(monkeypatch, capsys):
         raise EOFError
 
     monkeypatch.setattr("builtins.input", no_tty)
-    assert main(["run", "--live", "--provider", "openai:gpt-test", "--text", "hi", "--no-tap"]) == 2
+    assert main(["run", "--live", "--provider", "openai-compatible:gpt-test", "--text", "hi", "--no-tap"]) == 2
     assert "no terminal" in capsys.readouterr().out
-
-
-def test_voice_that_stays_on_this_mac_is_never_moved_to_deepseek(monkeypatch):
-    """whisper-local needs no key, so the DeepSeek dictation fallback never
-    replaces it: the audio stays on this Mac even with DeepSeek as the planner."""
-    _clear_keys(monkeypatch)
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "x")
-    cfg = Config(provider="deepseek:deepseek-flash", decider="local", stt="whisper-local")
-    notes = serve_notes(cfg)
-    assert cfg.stt == "whisper-local" and not any("deepseek:asr" in n for n in notes)
-    # No DeepSeek key: DeepSeek is not used for anything, voice included.
-    monkeypatch.delenv("DEEPSEEK_API_KEY")
-    cfg = Config(provider="deepseek:deepseek-flash", decider="local")
-    serve_notes(cfg)
-    assert cfg.stt == Config().stt

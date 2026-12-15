@@ -33,11 +33,6 @@ enum OnboardingRender {
     static let shots: [Shot] = [
         Shot(name: "1-welcome", step: .welcome),
         Shot(name: "2-model", step: .model),
-        Shot(name: "2-model-chatgpt", step: .model) { s in
-            s.chatgptSignIn = .chatgpt
-            s.provider = ChatGPTPlan.providerName
-            s.model = "default"
-        },
         Shot(name: "2-model-local", step: .model) { s in s.provider = "Local"; s.model = "qwen2.5vl:7b" },
         Shot(name: "3-share", step: .share),
         Shot(name: "3-share-private", step: .share) { s in s.captureMode = .app; s.privateApp = "Safari" },
@@ -55,18 +50,16 @@ enum OnboardingRender {
     /// off, consent given (so the later steps show their normal state).
     static func reset(_ s: AppState) {
         s.keyIsSaved = { _ in false }  // a first launch: no key saved, no Keychain read
-        s.provider = "OpenAI"
-        s.model = "gpt-6-luna"
-        s.chatgptSignIn = .missing
+        s.provider = "OpenAI-compatible"
+        s.model = "default"
         s.captureMode = .screen
         s.privateApp = ""
         s.mode = .background
         s.voiceOn = false
-        s.voiceEngine = .system
         s.voiceLocal = false
         s.confirmRisky = true
         s.demo = .idle
-        s.consent = Disclosure.Consent(accepted: Set(s.recipients(includeLive: false)))
+        s.consent = Disclosure.Consent(accepted: Set(s.recipients))
     }
 
     static func run(to dir: String) -> Bool {

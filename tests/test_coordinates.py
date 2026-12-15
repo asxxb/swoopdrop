@@ -26,7 +26,7 @@ from swoopdrop.commands import (
     parse_line,
 )
 from swoopdrop.config import Config
-from swoopdrop.decide.fake import FakeDecider
+from swoopdrop.decide.local import LocalDecider
 from swoopdrop.providers import get_provider
 from swoopdrop.providers.fake import FakeProvider
 from swoopdrop.safety.gate import SafetyGate
@@ -111,15 +111,13 @@ def test_pixels_without_frame_size_still_parse():
 # ---------------------------------------------------------- conventions
 def test_provider_conventions():
     cfg = Config()
-    assert coordinate_space(get_provider("gemini:gemini-3.1-flash-lite", cfg)) == NORM1000
-    assert coordinate_space(get_provider("openrouter:google/gemini-3.1-flash-lite", cfg)) == NORM1000
-    assert coordinate_space(get_provider("openrouter:anthropic/claude-haiku-5-5", cfg)) == PIXELS
+    assert coordinate_space(get_provider("openai-compatible:google/gemini-3.1-flash-lite", cfg)) == NORM1000
+    assert coordinate_space(get_provider("openai-compatible:gemini-3.1-flash-lite", cfg)) == NORM1000
+    assert coordinate_space(get_provider("openai-compatible:anthropic/claude-haiku-5-5", cfg)) == PIXELS
     assert coordinate_space(get_provider("ollama:qwen2.5vl", cfg)) == PIXELS
-    assert coordinate_space(get_provider("deepseek:deepseek-flash", cfg)) == NORM1000
-    assert coordinate_space(get_provider("gemini-computer-use:gemini-3-computer-use", cfg)) == PIXELS
     assert coordinate_space(FakeProvider()) == PIXELS
     # Config override wins; "auto" defers to the provider.
-    gem = get_provider("openrouter:google/gemini-3.1-flash-lite", cfg)
+    gem = get_provider("openai-compatible:google/gemini-3.1-flash-lite", cfg)
     assert coordinate_space(gem, "pixels") == PIXELS
     assert coordinate_space(gem, "auto") == NORM1000
     with pytest.raises(ValueError):
@@ -150,7 +148,7 @@ def run_brain(w, h, scripts):
     ring.push(Frame(b"\xff\xd8jpeg", w, h, clock.now()))
     provider = FakeProvider(script=scripts, chunk=5)
     provider.coordinate_space = NORM1000  # a grid model
-    decider = FakeDecider({"risk": 0, "step_done": 0.9})
+    decider = LocalDecider()
     ks = KillSwitch()
     brain = Brain(
         provider=provider,

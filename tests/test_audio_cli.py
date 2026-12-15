@@ -5,10 +5,23 @@ import math
 
 import pytest
 
+from types import SimpleNamespace
+
 from swoopdrop.audio import EnergyVAD, FakeSTT, VoicePipeline, read_wav, write_wav
 from swoopdrop.audio.sources import resample, wav_chunks
 from swoopdrop.cli import build_parser, main
-from swoopdrop.decide.fake import FakeDecider
+from swoopdrop.decide.local import LocalDecider
+
+
+class _StubDecider:
+    def __init__(self, answers=None):
+        self.answers = answers or {}
+
+    async def decide(self, questions, *, text="", images=(), state=None):
+        return [
+            SimpleNamespace(name=q.name, probability=float(self.answers.get(q.name, 0.5)), choice=None, score=0.0)
+            for q in questions
+        ]
 
 RATE = 16000
 
@@ -87,7 +100,7 @@ def test_voice_pipeline_acts_before_utterance_ends(tmp_path):
     intents, finals = [], []
     pipe = VoicePipeline(
         FakeSTT("search for jev in the browser please"),
-        FakeDecider({"addressed_to_agent": 0.95, "intent_complete": 0.9}),
+        _StubDecider({"addressed_to_agent": 0.95, "intent_complete": 0.9}),
         partial_every_s=0.3,
         on_intent=intents.append,
         on_final=finals.append,
@@ -106,17 +119,41 @@ def test_voice_pipeline_ignores_background_talk(tmp_path):
     write_wav(path, tone(0.8) + silence(0.8), RATE)
     intents = []
     pipe = VoicePipeline(
-        FakeSTT("yeah see you tomorrow"), FakeDecider({"addressed_to_agent": 0.1}), on_intent=intents.append
+        FakeSTT("yeah see you tomorrow"), _StubDecider({"addressed_to_agent": 0.1}), on_intent=intents.append
     )
     events = asyncio.run(pipe.run(wav_chunks(path, realtime=False)))
     assert intents == [] and [e.kind for e in events][-1] == "ignored"
+
+
+def test_voice_pipeline_uses_local_decider_for_addressed_and_intent_complete(tmp_path):
+    """VoicePipeline routes partials and finals through LocalDecider (addressed_to_agent & intent_complete)."""
+    path = tmp_path / "speech.wav"
+    write_wav(path, silence(0.3) + tone(2.5) + silence(0.8), RATE)
+    intents, finals = [], []
+    pipe = VoicePipeline(
+        FakeSTT("open Safari and find news"),
+        LocalDecider(),
+        partial_every_s=0.3,
+        on_intent=intents.append,
+        on_final=finals.append,
+    )
+    events = asyncio.run(pipe.run(wav_chunks(path, realtime=True, chunk_ms=30)))
+    assert any(e.kind == "intent" for e in events)
+    assert finals == ["open Safari and find news"]
+
+    chatter = tmp_path / "chatter.wav"
+    write_wav(chatter, tone(0.8) + silence(0.8), RATE)
+    chatter_intents = []
+    pipe2 = VoicePipeline(FakeSTT("yeah see you tomorrow"), LocalDecider(), on_intent=chatter_intents.append)
+    events2 = asyncio.run(pipe2.run(wav_chunks(chatter, realtime=False)))
+    assert chatter_intents == [] and [e.kind for e in events2][-1] == "ignored"
 
 
 def test_voice_pipeline_ignores_speech_when_the_decider_fails(tmp_path):
     path = tmp_path / "talk.wav"
     write_wav(path, tone(0.8) + silence(0.8), RATE)
 
-    class Broken(FakeDecider):
+    class Broken(_StubDecider):
         async def decide(self, questions, **kw):
             raise RuntimeError("offline")
 
@@ -183,7 +220,7 @@ def test_voice_source_failure_is_reported_not_hung(monkeypatch):
     brain = types.SimpleNamespace()
 
     async def go():
-        return await asyncio.wait_for(cli._voice_start(args, cfg, FakeDecider(), brain, lambda _line: None), 2)
+        return await asyncio.wait_for(cli._voice_start(args, cfg, LocalDecider(), brain, lambda _line: None), 2)
 
     with pytest.raises(RuntimeError, match="live mic needs the voice extra"):
         asyncio.run(go())
@@ -198,7 +235,7 @@ def test_voice_source_failure_is_reported_not_hung(monkeypatch):
         ('stt-language = "zh"', "zh"),
     ],
 )
-def test_openai_transcription_language(monkeypatch, tmp_path, setting, expected):
+def test_openai_compatible_transcription_language(monkeypatch, tmp_path, setting, expected):
     from email import policy
     from email.parser import BytesParser
 
@@ -208,8 +245,8 @@ def test_openai_transcription_language(monkeypatch, tmp_path, setting, expected)
     from swoopdrop.config import load_config
 
     monkeypatch.delenv("SWOOPDROP_STT_LANGUAGE", raising=False)
-    monkeypatch.delenv("SWOOPDROP_OPENAI_BASE_URL", raising=False)
-    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.delenv("SWOOPDROP_OPENAI_COMPATIBLE_BASE_URL", raising=False)
+    monkeypatch.setenv("OPENAI_COMPATIBLE_API_KEY", "test-key")
     config_file = tmp_path / "config.toml"
     config_file.write_text(setting, encoding="utf-8")
     cfg = load_config(config_file)
@@ -217,12 +254,12 @@ def test_openai_transcription_language(monkeypatch, tmp_path, setting, expected)
 
     def handler(req: httpx.Request) -> httpx.Response:
         assert req.method == "POST"
-        assert str(req.url) == "https://api.openai.com/v1/audio/transcriptions"
+        assert str(req.url) == "http://localhost:8000/v1/audio/transcriptions"
         assert req.headers["authorization"] == "Bearer test-key"
         header = f"Content-Type: {req.headers['content-type']}\r\n\r\n".encode("ascii")
         parts = BytesParser(policy=policy.default).parsebytes(header + req.content)
         fields = {part.get_param("name", header="content-disposition"): part for part in parts.iter_parts()}
-        assert fields["model"].get_payload(decode=True) == b"gpt-4o-mini-transcribe"
+        assert fields["model"].get_payload(decode=True) == b"whisper-1"
         assert fields["response_format"].get_payload(decode=True) == b"json"
         assert fields["file"].get_filename() == "audio.wav"
         assert fields["file"].get_payload(decode=True) == stt_mod.pcm_to_wav(pcm, RATE)
@@ -239,38 +276,6 @@ def test_openai_transcription_language(monkeypatch, tmp_path, setting, expected)
             assert await rec.transcribe(pcm, RATE) == "test transcript"
 
     asyncio.run(run())
-
-
-def test_gemini_stt_mocked(monkeypatch):
-    from unittest.mock import patch
-
-    import httpx
-
-    from swoopdrop.audio import stt as stt_mod
-    from swoopdrop.config import Config
-
-    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-    seen = {}
-
-    def handler(req: httpx.Request) -> httpx.Response:
-        seen["url"] = str(req.url)
-        seen["key"] = req.headers.get("x-goog-api-key")
-        body = json.loads(req.content)
-        seen["mime"] = body["contents"][0]["parts"][0]["inline_data"]["mime_type"]
-        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "open settings"}]}}]})
-
-    mock_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    try:
-        with patch.object(stt_mod, "client", return_value=mock_client):
-            rec = stt_mod.make_stt("gemini:gemini-3.5-flash-lite", Config())
-            text = asyncio.run(rec.transcribe(tone(0.1), RATE))
-    finally:
-        asyncio.run(mock_client.aclose())
-
-    assert text == "open settings"
-    assert seen["url"].endswith("/models/gemini-3.5-flash-lite:generateContent")
-    assert seen["key"] == "test-key"
-    assert seen["mime"] == "audio/wav"
 
 
 def _stt_capture(monkeypatch, spec, env=None):
@@ -313,73 +318,3 @@ def test_openai_compatible_stt_works_without_a_key(monkeypatch):
 def test_openai_compatible_stt_sends_a_key_when_set(monkeypatch):
     _, seen = _stt_capture(monkeypatch, "openai-compatible:local-stt", {"OPENAI_COMPATIBLE_API_KEY": "test-key"})
     assert seen["auth"] == "Bearer test-key"
-
-
-def test_hosted_openai_stt_still_needs_a_key(monkeypatch):
-    import pytest
-
-    with pytest.raises(RuntimeError, match="no API key for STT openai:gpt-4o-mini-transcribe"):
-        _stt_capture(monkeypatch, "openai:gpt-4o-mini-transcribe")
-
-
-def test_deepseek_stt_mocked(monkeypatch):
-    from unittest.mock import patch
-
-    import httpx
-    import pytest
-
-    from swoopdrop.audio import stt as stt_mod
-    from swoopdrop.config import Config
-
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
-    seen = []
-
-    def handler(req: httpx.Request) -> httpx.Response:
-        seen.append(req)
-        if len(seen) > 1:
-            return httpx.Response(429, json={"error": {"message": "slow down"}})
-        return httpx.Response(200, json={"request_id": "r", "text": " ouvre les réglages ", "duration_ms": 100})
-
-    async def run():
-        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
-            with patch.object(stt_mod, "client", return_value=c):
-                rec = stt_mod.make_stt("deepseek:asr", Config())
-                text = await rec.transcribe(tone(0.1), RATE)
-                with pytest.raises(RuntimeError, match="429: slow down"):
-                    await rec.transcribe(tone(0.1), RATE)
-                return text
-
-    assert asyncio.run(run()) == "ouvre les réglages"
-    assert str(seen[0].url) == "https://api.deepseek.com/v1/tools/asr"
-    assert seen[0].headers["authorization"] == "Bearer test-key"
-    assert b'name="file"' in seen[0].content and b"RIFF" in seen[0].content
-
-
-def test_deepseek_stt_refuses_audio_over_its_cap_before_sending(monkeypatch):
-    from unittest.mock import patch
-
-    import httpx
-    import pytest
-
-    from swoopdrop.audio import stt as stt_mod
-    from swoopdrop.config import Config
-
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
-    seen = []
-
-    def handler(req):
-        seen.append(req)
-        return httpx.Response(200, json={"text": "ok"})
-
-    async def run():
-        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
-            with patch.object(stt_mod, "client", return_value=c):
-                rec = stt_mod.make_stt("deepseek:asr", Config())
-                assert await rec.transcribe(silence(120), RATE) == "ok"  # exactly the cap is fine
-                with pytest.raises(
-                    stt_mod.AudioTooLong, match="at most 120 s at a time; this was 121 s, so nothing was sent"
-                ):
-                    await rec.transcribe(silence(120.5), RATE)
-
-    asyncio.run(run())
-    assert len(seen) == 1, "the long one never left the Mac"

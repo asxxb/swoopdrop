@@ -34,17 +34,10 @@ public enum ModelChoice {
     }
 
     /// The offer for the selected provider, nil when it can already work.
-    /// A Codex CLI signed in with ChatGPT comes first (no key to paste), then
-    /// a provider whose key is already saved, then Settings.
-    public static func offer(provider name: String, chatgpt: ChatGPTPlan.SignIn,
-                             keySaved: (String) -> Bool) -> Offer? {
+    public static func offer(provider name: String, keySaved: (String) -> Bool) -> Offer? {
         guard needsRealModel(provider: name, keySaved: keySaved) else { return nil }
         let p = BrainLaunch.provider(named: name)
         let why = p.scripted ? demoNotice : "\(p.name) needs a key before it can work."
-        if chatgpt.usable {
-            return Offer(provider: ChatGPTPlan.providerName, title: "Use my ChatGPT plan",
-                         note: why + " You are signed in to ChatGPT in the Codex CLI, so Swoopdrop can use that plan with no API key.")
-        }
         if let ready = BrainLaunch.providers.first(where: { q in q.keyAccount.map(keySaved) ?? false }) {
             return Offer(provider: ready.name, title: "Use \(ready.name)",
                          note: why + " Your \(ready.name) key is already saved.")
@@ -59,14 +52,5 @@ public enum ModelChoice {
     public static func providerAfterSavingKey(current name: String, account: String) -> String? {
         guard BrainLaunch.provider(named: name).scripted else { return nil }
         return BrainLaunch.providers.first { $0.keyAccount == account }?.name
-    }
-
-    /// Turning "Use my ChatGPT plan" off restores the provider from before,
-    /// but never the Demo model (the user already chose a real one).
-    public static func providerAfterChatGPTOff(previous: String?) -> String {
-        guard let previous, BrainLaunch.providers.contains(where: { $0.name == previous }),
-              !BrainLaunch.provider(named: previous).scripted, previous != ChatGPTPlan.providerName
-        else { return "OpenAI" }
-        return previous
     }
 }

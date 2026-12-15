@@ -182,11 +182,8 @@ final class AppState: ObservableObject {
     @Published var consent: Disclosure.Consent {
         didSet { defaults.set(consent.stored, forKey: "disclosureRecipients") }
     }
-    /// Live was asked for, but its company is not accepted yet: the
-    /// disclosure names it, and accepting turns Live on.
-    @Published var wantsLive = false
-    /// Who receives data right now (with the Live model while Live is on or asked for).
-    var shownRecipients: [String] { recipients(includeLive: live || wantsLive) }
+    /// Who receives data right now.
+    var shownRecipients: [String] { recipients }
     /// Accepted, and the acceptance covers everyone who would receive data now.
     /// No frame is sent before this (connect() waits for it).
     var disclosureAccepted: Bool { consent.covers(shownRecipients) }
@@ -220,22 +217,20 @@ final class AppState: ObservableObject {
 
     // Spoken replies (Settings > Voice). Applied to the next session.
     @Published var voiceOn: Bool { didSet { defaults.set(voiceOn, forKey: "voiceOn"); speechChanged() } }
-    @Published var voiceEngine: SpeechSettings.Engine { didSet { defaults.set(voiceEngine.rawValue, forKey: "voiceEngine"); speechChanged() } }
     @Published var voiceName: String { didSet { defaults.set(voiceName, forKey: "voiceName"); speechChanged() } }
     @Published var voiceRate: Double { didSet { defaults.set(voiceRate, forKey: "voiceRate"); speechChanged() } }
 
     var speechSettings: SpeechSettings {
-        SpeechSettings(enabled: voiceOn, engine: voiceEngine, voice: voiceName.isEmpty ? nil : voiceName, rate: voiceRate)
+        SpeechSettings(enabled: voiceOn, voice: voiceName.isEmpty ? nil : voiceName, rate: voiceRate)
     }
 
     /// The running session keeps its engine; swap it for the new settings.
     func speechChanged() {
-        session?.setSpeech(speechSettings, key: { KeychainStore.read(account: "OPENAI_API_KEY") })
+        session?.setSpeech(speechSettings)
     }
 
     /// "Play a test reply" (onboarding and Settings > Voice): one fixed line in
-    /// the picked voice. No microphone, no brain. The cloud voice sends only
-    /// this line to OpenAI, and only with its key saved; otherwise it plays on this Mac.
+    /// the picked voice on this Mac. No microphone, no brain.
     static let testReplyText = "Hi, I'm Swoopdrop. Hold the talk keys and tell me what to do."
     var testVoice: SpeechEngine?
 
@@ -243,7 +238,7 @@ final class AppState: ObservableObject {
         testVoice?.stop()
         var s = speechSettings
         s.enabled = true
-        testVoice = Speech.make(s, openAIKey: { KeychainStore.read(account: "OPENAI_API_KEY") })
+        testVoice = Speech.make(s)
         testVoice?.speak(text)
     }
 
@@ -284,13 +279,8 @@ final class AppState: ObservableObject {
     @Published var tasks: [TaskRecord] = []
     @Published var draft = ""
     @Published var listening = false
-    @Published var live = false
-    @Published var liveDetail: String?
-    @Published var liveProvider: String { didSet { defaults.set(liveProvider, forKey: "liveProvider") } }
     /// One line about the brain: who runs it, or what went wrong, in plain words.
     @Published var brainNote: String?
-    /// "Use my ChatGPT plan": is the user's Codex CLI there and signed in (category only).
-    @Published var chatgptSignIn: ChatGPTPlan.SignIn = .unchecked
     /// The first-run dry run: nil = not run, else what happened.
     @Published var demo: DemoState = .idle
 
@@ -340,8 +330,10 @@ final class AppState: ObservableObject {
         }
         mode = InputMode(rawValue: d.string(forKey: "mode") ?? "") ?? .background
         brainURL = d.string(forKey: "brainURL") ?? Swoopdrop.defaultBrainURL
-        provider = d.string(forKey: "provider") ?? "OpenAI"
-        model = d.string(forKey: "model") ?? "gpt-6-luna"
+        let storedProvider = d.string(forKey: "provider") ?? "OpenAI-compatible"
+        let chosen = BrainLaunch.provider(named: storedProvider)
+        provider = chosen.name
+        model = d.string(forKey: "model") ?? chosen.defaultModel
         driveConsent = d.bool(forKey: "driveConsent")
         confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true
         let storedCountdown = d.object(forKey: "countdown") as? Int ?? 3
@@ -357,24 +349,19 @@ final class AppState: ObservableObject {
         captureMode = CaptureMode(rawValue: d.string(forKey: "captureMode") ?? "") ?? .defaultMode
         privateApp = d.string(forKey: "privateApp") ?? ""
         consent = Disclosure.Consent()
-        liveProvider = LiveProviders.forApp(d.string(forKey: "liveProvider"))
         autoStartBrain = d.object(forKey: "autoStartBrain") as? Bool ?? true
         updateDaily = d.bool(forKey: "updateDailyCheck")  // off unless turned on
         voiceLocal = d.bool(forKey: "voiceLocal")
         voiceLanguage = d.string(forKey: "voiceLanguage") ?? ""
         // Answers are written on screen; speaking them is opt-in (off until turned on).
         voiceOn = d.object(forKey: "voiceOn") as? Bool ?? false
-        voiceEngine = SpeechSettings.Engine(rawValue: d.string(forKey: "voiceEngine") ?? "") ?? .system  // cloud is opt-in
         voiceName = d.string(forKey: "voiceName") ?? ""
         voiceRate = d.object(forKey: "voiceRate") as? Double ?? 0.5
         pointerTolerance = PointerTolerance(rawValue: d.string(forKey: "pointerTolerance") ?? "") ?? .standard
         tasks = HistoryStore.load()
-        // Before the set existed a plain flag was stored. An old `true`
-        // counts as accepted for the current recipients (Live off): turning
-        // Live on, or a new company, asks again.
         consent = Disclosure.Consent.load(stored: d.stringArray(forKey: "disclosureRecipients"),
                                           legacyAccepted: d.bool(forKey: "disclosureAccepted"),
-                                          legacyRecipients: { self.recipients(includeLive: false) })
+                                          legacyRecipients: { self.recipients })
         if d.object(forKey: "disclosureAccepted") != nil {
             d.set(consent.stored, forKey: "disclosureRecipients")
             d.removeObject(forKey: "disclosureAccepted")
@@ -408,22 +395,20 @@ final class AppState: ObservableObject {
     /// company from the recipients. The setting alone never counts.
     var voiceStaysLocal: Bool { BrainLaunch.Voice.staysLocal(brainReported: brainReportsVoiceLocal) }
 
-    /// "Voice stays on this Mac" turned on or off: Live streams the microphone
-    /// to its model, so turning it on ends Live; then restart our brain.
+    /// "Voice stays on this Mac" turned on or off; restart our brain.
     func setVoiceLocal(_ on: Bool) {
         voiceLocal = on
-        if on && live { endLive(notify: true) }
         brainSettingsChanged()
     }
 
     // MARK: - What leaves the Mac
 
-    /// Who receives data: the model's company, the Live model's (only while
-    /// Live is on), and OpenAI when its key is saved (speech-to-text and the
-    /// safety check).
-    func recipients(includeLive: Bool) -> [String] {
-        Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive ? LiveProviders.forApp(liveProvider) : nil,
-                              openAIKey: KeychainStore.has(account: "OPENAI_API_KEY"), localBaseURL: localBaseURL,
+    /// Who receives data: the model's server, and speech-to-text when an API
+    /// key is saved and voice is not running locally.
+    var recipients: [String] {
+        Disclosure.recipients(provider: provider, model: model,
+                              apiKey: KeychainStore.has(account: "OPENAI_COMPATIBLE_API_KEY"),
+                              localBaseURL: localBaseURL,
                               voiceLocal: voiceStaysLocal)
     }
 
@@ -442,12 +427,12 @@ final class AppState: ObservableObject {
     var sharedApp: String? { privateApp.isEmpty ? nil : privateApp }
 
     var menuBarActivity: MenuBarActivity {
-        MenuBarActivity(label: status == .connected ? label : .idle, microphoneOpen: listening || live)
+        MenuBarActivity(label: status == .connected ? label : .idle, microphoneOpen: listening)
     }
 
     /// The streaming indicator line, while connected.
     var sendingText: String {
-        Disclosure.indicator(capture: captureMode, targetApp: sharedApp, recipients: recipients(includeLive: live),
+        Disclosure.indicator(capture: captureMode, targetApp: sharedApp, recipients: recipients,
                              active: menuBarActivity.isActive, voiceLocal: voiceStaysLocal)
     }
 
@@ -468,13 +453,9 @@ final class AppState: ObservableObject {
 
     func acceptDisclosure() {
         let wanted = needsDisclosure  // something tried to connect before
-        let liveWanted = wantsLive
         consent.accept(shownRecipients)
         needsDisclosure = false
-        wantsLive = false
-        if liveWanted {
-            setLive(true)  // connects too when needed
-        } else if wanted || !pendingText.isEmpty || demo == .running {
+        if wanted || !pendingText.isEmpty || demo == .running {
             connect()
         }
     }
@@ -486,7 +467,7 @@ final class AppState: ObservableObject {
     }
 
     var menuBarTitle: String {
-        Disclosure.menuBarTitle(capture: captureMode, targetApp: sharedApp, recipients: recipients(includeLive: live),
+        Disclosure.menuBarTitle(capture: captureMode, targetApp: sharedApp, recipients: recipients,
                                 active: menuBarActivity.isActive)
     }
 
@@ -495,11 +476,9 @@ final class AppState: ObservableObject {
         BrainLaunch.effectiveMode(requested: forcedMode ?? mode, provider: provider, driveConsent: driveConsent)
     }
 
-    /// Keychain accounts handed to the brain we start, as environment variables
-    /// of that process only: the selected provider's, the Live model's, and
-    /// OpenAI's (speech-to-text, safety checker). Read only for our own brain.
+    /// Keychain accounts handed to the brain we start.
     var keyAccountsForBrain: [String] {
-        BrainLaunch.brainKeyAccounts(provider: provider, liveProvider: LiveProviders.forApp(liveProvider))
+        BrainLaunch.brainKeyAccounts(provider: provider)
     }
 
     /// What to say when the app uses a brain it did not start.
@@ -591,13 +570,8 @@ final class AppState: ObservableObject {
     /// Applies a provider or model change; replaced in tests to count calls.
     lazy var applyBrainSettings: () -> Void = { [unowned self] in self.brainSettingsChanged() }
 
-    /// Onboarding's model cards. On Run onboarding again while connected, the
-    /// running brain and session switch to the new model at once, so frames
-    /// never keep going to the old company while the menu bar names the new
-    /// one; on a first run nothing is connected yet and nothing else happens.
-    /// ChatGPT plan restarts through `setUseChatGPTPlan`.
+    /// Onboarding's model cards.
     func chooseModel(_ name: String) {
-        if name == ChatGPTPlan.providerName { setUseChatGPTPlan(true); return }
         guard provider != name else { return }
         if name == "Demo" {
             useDemoModel()
@@ -606,6 +580,29 @@ final class AppState: ObservableObject {
             model = BrainLaunch.provider(named: name).defaultModel
         }
         applyBrainSettings()
+    }
+
+    var modelOffer: ModelChoice.Offer? {
+        ModelChoice.offer(provider: provider, keySaved: keyIsSaved)
+    }
+
+    @discardableResult
+    func acceptModelOffer() -> Bool {
+        guard let name = modelOffer?.provider else { return false }
+        provider = name
+        model = BrainLaunch.provider(named: name).defaultModel
+        brainSettingsChanged()
+        if session == nil { connect() }
+        return true
+    }
+
+    func keySaved(account: String) {
+        AppState.keyPresence.clear()
+        if let name = ModelChoice.providerAfterSavingKey(current: provider, account: account) {
+            provider = name
+            model = BrainLaunch.provider(named: name).defaultModel
+        }
+        brainSettingsChanged()
     }
 
     func failPending(_ why: String) {
@@ -632,18 +629,13 @@ final class AppState: ObservableObject {
         overlay.setVisibleToCapture(letModelSeeSwoopdrop)
         cfg.drawingsVisible = drawingsVisible
         overlay.drawing.setVisibleToModel(drawingsVisible)
-        cfg.speakLive = true
         cfg.speech = speechSettings
-        // Read only when the cloud voice is picked; it stays in this process.
-        cfg.speechKey = { KeychainStore.read(account: "OPENAI_API_KEY") }
         if quietSessions {
             cfg.captureEnabled = false
             cfg.blankFrames = true
             cfg.inputTap = false
             cfg.flyToTargets = false
-            cfg.speakLive = false
-            cfg.speech = nil  // silent: no spoken `say`, no Keychain read for a cloud voice
-            cfg.speechKey = { nil }
+            cfg.speech = nil  // silent: no spoken `say`
         }
         let s = ClientSession(config: cfg, overlay: overlay)
         s.events.connected = { [weak self, weak s] created in
@@ -656,24 +648,12 @@ final class AppState: ObservableObject {
             let queued = self.pendingText
             self.pendingText.removeAll()
             queued.forEach { self.session?.sendText($0.text, replay: $0.replay) }
-            // A reconnect keeps Live on, unless the voice now stays on this Mac.
-            if self.live && !self.voiceLocal && !self.voiceStaysLocal {
-                s.startLive(provider: LiveProviders.forApp(self.liveProvider))
-            } else if self.live {
-                self.endLive(notify: false)
-            }
         }
         s.events.disconnected = { [weak self, weak s] why in
             // A session we closed on purpose (reconnect, demo) reports late; ignore it.
             guard let self, let s, self.session === s else { return }
             self.status = .unreachable(why)
             self.failPending(why)
-            if self.live { self.endLive(notify: false) }
-        }
-        s.events.liveState = { [weak self, weak s] l in
-            guard let self, let s, self.session === s else { return }
-            self.liveDetail = l.error ?? l.provider.map { "\($0.split(separator: ":").last ?? "") · \(Int((l.fps ?? 1).rounded())) fps" }
-            if !l.on && self.live { self.endLive(notify: false) }
         }
         s.events.say = { [weak self] text in
             self?.demoSaid = text
@@ -772,60 +752,10 @@ final class AppState: ObservableObject {
         session?.userStop()
     }
 
-    // MARK: - Live
-
-    /// Live on: the mic streams continuously to the live model, which watches
-    /// the screen and acts through the same safety gate and modes.
-    func setLive(_ on: Bool) {
-        if on == live { return }
-        if !on { wantsLive = false; endLive(notify: true); return }
-        // Live streams the mic to its model: refused while the voice stays on
-        // this Mac (the brain refuses it too), before asking for any consent.
-        if voiceLocal || voiceStaysLocal {
-            wantsLive = false
-            overlay.model.showError("Voice stays on this Mac: Live is off")
-            return
-        }
-        // The Live model's company must be in what the user accepted; if it
-        // is new, ask first (accepting turns Live on). No audio or frame before.
-        guard consent.covers(recipients(includeLive: true)) else {
-            wantsLive = true
-            needsDisclosure = true
-            showDisclosure()
-            return
-        }
-        if listening { stopListening() }
-        mic.onLevel = { [weak self] lv in DispatchQueue.main.async { self?.overlay.model.setMicLevel(lv) } }
-        mic.onChunk = { [weak self] c in
-            guard let self, self.live else { return }
-            self.audioSeq &+= 1
-            self.session?.sendAudio(c, seq: self.audioSeq)
-        }
-        mic.deviceID = chosenMicrophone
-        do { try mic.start() } catch {
-            overlay.model.showError("Microphone unavailable")
-            return
-        }
-        live = true
-        liveDetail = "Starting"
-        if let session, status == .connected { session.startLive(provider: LiveProviders.forApp(liveProvider)) } else if status != .connecting { connect() }
-        overlay.model.set(state: .listening)
-    }
-
-    func endLive(notify: Bool) {
-        guard live else { return }
-        live = false
-        liveDetail = nil
-        mic.stop()
-        if notify { session?.stopLive() }
-        overlay.model.setMicLevel(0)
-        overlay.model.set(state: .idle)
-    }
-
-    /// Push to talk: hold ⌃Space. In Live mode the mic is already open.
+    /// Push to talk: hold ⌃Space.
     func startListening() {
         session?.stopSpeaking()  // the talk shortcut silences Swoopdrop at once
-        guard !listening, !live else { return }
+        guard !listening else { return }
         guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
         if session == nil || status != .connected { connect() }
         session?.resumeInput()
@@ -846,7 +776,7 @@ final class AppState: ObservableObject {
     }
 
     func stopListening() {
-        guard listening, !live else { return }
+        guard listening else { return }
         mic.stop()
         listening = false
         session?.endAudio()

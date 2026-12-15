@@ -39,12 +39,8 @@ public struct SessionConfig {
     /// Applies in Drive and Dry-run; Background keeps Standard.
     public var pointerTolerance: PointerTolerance = .standard
     public var takeoverTolerance: PointerTolerance { pointerTolerance.effective(for: mode) }
-    /// Live mode: play the agent's voice (brain -> client PCM). Off for swoopdrop-client.
-    public var speakLive = false
     /// Spoken `say` lines (Settings > Voice). nil = silent (swoopdrop-client default).
     public var speech: SpeechSettings?
-    /// The OpenAI key for the optional cloud voice, read only when it is picked.
-    public var speechKey: () -> String? = { nil }
     /// Install the listen-only takeover tap. Drive always installs it; only
     /// the app's `--self-test` (a dry run) turns it off, so the test never
     /// asks for Input Monitoring.
@@ -88,9 +84,6 @@ public struct SessionEvents {
     public var commandDone: (WireCommand, ExecOutcome) -> Void = { _, _ in }
     public var safety: (SafetyEvent, Bool) -> Void = { _, _ in }  // (event, finished)
     public var frame: (CapturedFrame) -> Void = { _ in }
-    public var liveState: (LiveState) -> Void = { _ in }
-    public var liveTranscript: (LiveTranscript) -> Void = { _ in }
-    public var liveActivity: (LiveActivity) -> Void = { _ in }
     public var axQuery: (AXQuery, Int, Double) -> Void = { _, _, _ in }  // (query, elements, ms)
     /// A point or ink line was shown on the overlay.
     public var guide: (GuideMark) -> Void = { _ in }
@@ -141,8 +134,6 @@ public final class ClientSession {
     var inFlight: WireCommand?
     let work = DispatchQueue(label: "swoopdrop.exec")
     let axWork = DispatchQueue(label: "swoopdrop.ax")
-    public private(set) var live: LiveState?
-    lazy var voice = VoicePlayer()
     var lastState: ClientState?
     var stateTimer: Timer?
 
@@ -167,16 +158,13 @@ public final class ClientSession {
         simulation.targetApp = config.targetApp  // element commands check the target even in dry-run
         connection = BrainConnection(url: config.brainURL)
         history = FrameHistory(staleMs: config.staleMs)
-        if let s = config.speech { setSpeech(s, key: config.speechKey) }
+        if let s = config.speech { setSpeech(s) }
     }
 
     /// Swap the voice (Settings > Voice changed): stops the old one first.
-    public func setSpeech(_ settings: SpeechSettings?, key: () -> String?) {
+    public func setSpeech(_ settings: SpeechSettings?) {
         speaker?.stop()
-        speaker = settings.flatMap { Speech.make($0, openAIKey: key) }
-        if let cloud = speaker as? OpenAISpeech {
-            cloud.onError = { [weak self] m in DispatchQueue.main.async { self?.events.log(m) } }
-        }
+        speaker = settings.flatMap { Speech.make($0) }
     }
 
     /// Silence now (talk shortcut, Esc). Queued lines are dropped too.
@@ -206,10 +194,6 @@ public final class ClientSession {
         KeyboardLayout.shared.warmUp()
         connection.onOpen = { [weak self] in self?.opened() }
         connection.onEvent = { [weak self] in self?.handle($0) }
-        connection.onMedia = { [weak self] m in
-            guard let self, m.kind == .voice, self.config.speakLive, !self.stopped else { return }
-            self.voice.play(m.payload)
-        }
         connection.onClose = { [weak self] why in
             self?.events.disconnected(why)
             self?.close()
@@ -416,19 +400,6 @@ public final class ClientSession {
         return "off_target_app: Private mode inserts only into \(app); switch to it and try again"
     }
 
-    /// Start the always-on live session (voice + screen). Audio then goes to
-    /// the live model continuously via `sendAudio`; no `endAudio` needed.
-    public func startLive(provider: String? = nil) {
-        stopped = false
-        tap?.resetKillSwitch()
-        send(EventType.liveStart, LiveStart(provider: provider))
-    }
-
-    public func stopLive() {
-        send(EventType.liveStop, [String: String]())
-        voice.flush()
-    }
-
     func answerAX(_ q: AXQuery) {
         // A session with a target app answers about that target only (in
         // Private mode, the process the capture is bound to); the query's own
@@ -618,25 +589,6 @@ public final class ClientSession {
             }
         case EventType.axQuery:
             if let q = try? env.payload(AXQuery.self) { answerAX(q) }
-        case EventType.liveState:
-            if let l = try? env.payload(LiveState.self) {
-                live = l.on ? l : nil
-                if !l.on { voice.flush() }
-                overlay?.model.set(state: l.on ? .listening : .idle)
-                if let e = l.error { overlay?.model.showError(e) }
-                events.liveState(l)
-            }
-        case EventType.liveTranscript:
-            if let t = try? env.payload(LiveTranscript.self) {
-                if t.role == "user" { overlay?.model.transcript(t.text) } else { overlay?.model.say(t.text) }
-                events.liveTranscript(t)
-            }
-        case EventType.liveActivity:
-            if let a = try? env.payload(LiveActivity.self) {
-                if a.interrupted == true { voice.flush() }
-                if a.who == "user", a.active, !busy { overlay?.model.set(state: .listening) }
-                events.liveActivity(a)
-            }
         case EventType.clockReport:
             if let c = try? env.payload(ClockReport.self) { events.clock(c) }
         case EventType.error:
@@ -681,10 +633,10 @@ public final class ClientSession {
                            clip: inkClip(m)))
     }
 
-    /// A `say` line: the bubble, and the voice unless Live is talking itself.
+    /// A `say` line: the bubble and spoken voice.
     func say(_ text: String) {
         overlay?.model.say(text)
-        if live == nil, !stopped { speaker?.speak(text) }
+        if !stopped { speaker?.speak(text) }
         events.say(text)
     }
 
@@ -1003,7 +955,6 @@ public final class ClientSession {
         queue.removeAll()
         insertPending = false
         if scope == .escape {
-            voice.flush()
             escapePressed()
         }
         inFlight = nil

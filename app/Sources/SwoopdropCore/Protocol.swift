@@ -14,8 +14,6 @@ public enum EventType {
     public static let confirmReply = "confirm.reply"
     public static let clientState = "client.state"
     public static let mediaFrameMeta = "media.frame.meta"
-    public static let liveStart = "live.start"
-    public static let liveStop = "live.stop"
     public static let axResult = "ax.result"
     public static let axElements = "ax.elements"
     /// The user's local memory as short planner context ("" = none).
@@ -25,9 +23,6 @@ public enum EventType {
     /// The user cleared, dismissed or paused drawings, or one moved (docs/draw.md).
     public static let drawEvent = "draw.event"
     // brain -> client
-    public static let liveState = "live.state"
-    public static let liveTranscript = "live.transcript"
-    public static let liveActivity = "live.activity"
     public static let axQuery = "ax.query"
     public static let sessionCreated = "session.created"
     public static let labelUpdated = "computer.label.updated"
@@ -131,46 +126,6 @@ public struct SessionCreate: Codable, Equatable, Sendable {
         self.confirmations = confirmations ? nil : false
         self.capabilities = capabilities
     }
-}
-
-// MARK: - Live mode (README: Live mode)
-
-/// Live backends the app may start. Untested ones (the Qwen Omni stub) and
-/// the offline fake stay reachable from `swoopdrop-client` for development only.
-public enum LiveProviders {
-    public static let appDefault = "gemini-live:gemini-4-live"
-    public static let appVendors: Set<String> = ["gemini-live", "gemini", "openai-realtime", "realtime", "openai"]
-
-    /// `spec` when the app may use it, else the default.
-    public static func forApp(_ spec: String?) -> String {
-        guard let s = spec, let vendor = s.split(separator: ":").first.map(String.init),
-              appVendors.contains(vendor.lowercased()) else { return appDefault }
-        return s
-    }
-}
-
-public struct LiveStart: Codable, Equatable, Sendable {
-    public var provider: String?
-    public init(provider: String? = nil) { self.provider = provider }
-}
-
-public struct LiveState: Codable, Equatable, Sendable {
-    public var on: Bool
-    public var provider: String?
-    public var fps: Double?
-    public var error: String?
-}
-
-public struct LiveTranscript: Codable, Equatable, Sendable {
-    public var role: String  // user | agent
-    public var text: String
-    public var final: Bool?
-}
-
-public struct LiveActivity: Codable, Equatable, Sendable {
-    public var who: String  // user | agent
-    public var active: Bool
-    public var interrupted: Bool?
 }
 
 public struct AXQuery: Codable, Equatable, Sendable {
@@ -547,7 +502,7 @@ public enum Swoopdrop {
     /// listen-only tap can tell agent input from user input. Same as the Python core.
     public static let eventTag: Int64 = 0x05C7_D1FE
     public static let defaultBrainURL = "ws://127.0.0.1:8765/v1/session"
-    public static let capabilities = ["ax.query", "ax.elements", "live", "voice.out"]
+    public static let capabilities = ["ax.query", "ax.elements", "voice.out"]
     /// Instant commands that need no model or key (src/swoopdrop/instant.py).
     public static let instantExamples = ["scroll down", "next tab", "zoom in", "open Safari", "again"]
 }

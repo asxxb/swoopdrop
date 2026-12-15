@@ -5,13 +5,39 @@ from swoopdrop.act.quartz import DryRunBackend
 from swoopdrop.brain import Brain, BrainConfig, timing_table
 from swoopdrop.capture.ring import FrameRing
 from swoopdrop.clock import SessionClock
-from swoopdrop.decide.fake import FakeDecider
+from swoopdrop.decide.base import Answer
 from swoopdrop.providers.fake import FakeProvider
 from swoopdrop.safety.gate import SafetyGate
 from swoopdrop.safety.killswitch import KillSwitch
 from swoopdrop.types import DisplayGeometry, Frame
 
 DISPLAY = DisplayGeometry(1, 0, 0, 1512, 982, 2.0)
+
+
+class StubDecider:
+    name = "stub"
+
+    def __init__(self, answers=None, delay_s: float = 0.0):
+        self.answers = answers or {}
+        self.delay_s = delay_s
+        self.calls = []
+
+    async def decide(self, questions, *, text: str = "", images=(), state=None):
+        self.calls.append({"questions": [q.name for q in questions], "text": text, "images": len(images)})
+        if self.delay_s:
+            await asyncio.sleep(self.delay_s)
+        out = []
+        for q in questions:
+            v = self.answers.get(q.name)
+            a = Answer(q.name, q.kind, backend=self.name)
+            if q.kind == "predicate":
+                a.probability = 0.5 if v is None else float(v)
+            elif q.kind == "choice":
+                a.choice = v if v is not None else (q.options or [None])[0]
+            else:
+                a.score = 0.0 if v is None else float(v)
+            out.append(a)
+        return out
 
 
 def make(script, decider=None, delay=0.0, **cfg):
@@ -21,7 +47,7 @@ def make(script, decider=None, delay=0.0, **cfg):
     backend = DryRunBackend()
     ks = KillSwitch()
     provider = FakeProvider(script=script, chunk=5, delay_s=delay)
-    decider = decider or FakeDecider({"risk": 0, "step_done": 0.9})
+    decider = decider or StubDecider({"risk": 0, "step_done": 0.9})
     brain = Brain(
         provider=provider,
         decider=decider,
@@ -91,7 +117,7 @@ def test_context_carries_held_modifiers_and_confirmed_commands():
 
 def test_rejected_lines_feed_back_and_risky_commands_are_flagged():
     scripts = ["click 99999 1\n", 'type "pay now"\ndone "x"\n']
-    decider = FakeDecider({"risk": 4})
+    decider = StubDecider({"risk": 4})
     brain, provider, backend, _ = make(scripts, decider=decider)
     result = asyncio.run(brain.run("t"))
     ctx2 = provider.calls[1]["messages"][1].content
@@ -102,7 +128,7 @@ def test_rejected_lines_feed_back_and_risky_commands_are_flagged():
 
 
 def test_live_mode_denies_unconfirmed_risky_action():
-    brain, provider, backend, _ = make(['type "delete everything"\ndone "x"\n'], decider=FakeDecider({"risk": 4}))
+    brain, provider, backend, _ = make(['type "delete everything"\ndone "x"\n'], decider=StubDecider({"risk": 4}))
     brain.cfg.dry_run = False
     brain.gate.live = True  # no confirm callback -> deny
     result = asyncio.run(brain.run("t"))
@@ -150,7 +176,7 @@ def test_note_and_task_commands_update_store():
 
 
 def test_done_with_low_step_done_is_unverified_in_dry_run():
-    brain, provider, backend, _ = make(['done "searched"\n'], decider=FakeDecider({"risk": 0, "step_done": 0.0}))
+    brain, provider, backend, _ = make(['done "searched"\n'], decider=StubDecider({"risk": 0, "step_done": 0.0}))
     result = asyncio.run(brain.run("t"))
     assert result.status == "unverified" and result.verified_p == 0.0
     assert "step_done p=0.00" in result.error and "dry-run" in result.error
@@ -164,7 +190,7 @@ def clicks(backend):
 def test_early_step_done_ends_task_before_the_next_turn_acts():
     # The model would click again; step_done already sees the task complete.
     scripts = ["click 10 10\n", 'click 20 20\ndone "x"\n']
-    decider = FakeDecider({"risk": 0, "step_done": 0.9}, delay_s=0.05)
+    decider = StubDecider({"risk": 0, "step_done": 0.9}, delay_s=0.05)
     brain, provider, backend, _ = make(scripts, decider=decider, app_response_timeout_s=0.05)
     brain.cfg.dry_run = False
     result = asyncio.run(brain.run("t"))
@@ -178,7 +204,7 @@ def test_early_step_done_ends_task_before_the_next_turn_acts():
 
 def test_early_step_done_below_threshold_lets_the_turn_act():
     scripts = ["click 10 10\n", 'click 20 20\ndone "x"\n']
-    decider = FakeDecider({"risk": 0, "step_done": 0.6}, delay_s=0.05)
+    decider = StubDecider({"risk": 0, "step_done": 0.6}, delay_s=0.05)
     brain, provider, backend, _ = make(scripts, decider=decider, app_response_timeout_s=0.05)
     brain.cfg.dry_run = False
     result = asyncio.run(brain.run("t"))
@@ -224,7 +250,7 @@ def test_a_new_window_is_never_a_small_change():
 
 def test_done_with_low_step_done_keeps_going_in_live_mode():
     scripts = ['done "too early"\n', 'done "really done"\n']
-    brain, provider, backend, _ = make(scripts, decider=FakeDecider({"risk": 0, "step_done": 0.1}), max_turns=2)
+    brain, provider, backend, _ = make(scripts, decider=StubDecider({"risk": 0, "step_done": 0.1}), max_turns=2)
     brain.cfg.dry_run = False
     result = asyncio.run(brain.run("t"))
     assert len(provider.calls) == 2
@@ -233,7 +259,7 @@ def test_done_with_low_step_done_keeps_going_in_live_mode():
 
 
 def test_step_done_timeout_does_not_report_success_or_repeat_an_action():
-    class TimeoutDecider(FakeDecider):
+    class TimeoutDecider(StubDecider):
         async def decide(self, questions, **kwargs):
             if questions[0].name == "step_done":
                 raise TimeoutError("offline test")
@@ -254,7 +280,7 @@ def test_step_done_timeout_does_not_report_success_or_repeat_an_action():
 def test_missing_step_done_probability_is_unverified():
     from swoopdrop.decide.base import Answer
 
-    class NoProbability(FakeDecider):
+    class NoProbability(StubDecider):
         async def decide(self, questions, **kwargs):
             return [Answer("step_done", "predicate")]
 
@@ -309,7 +335,7 @@ def test_a_question_after_some_work_still_hands_over():
     scripts = ["click 10 10\n", 'note "two results"\nsay "Which of the two results do you want?"\n']
     brain, provider, _, _ = make(
         scripts,
-        decider=FakeDecider({"risk": 0, "step_done": 0.1}),
+        decider=StubDecider({"risk": 0, "step_done": 0.1}),
         max_turns=6,
         dry_run=False,
         app_response_timeout_s=0.01,
@@ -321,7 +347,7 @@ def test_a_question_after_some_work_still_hands_over():
 def _live(script, decider=None, **cfg):
     return make(
         script,
-        decider=decider or FakeDecider({"risk": 0, "step_done": 0.1}),
+        decider=decider or StubDecider({"risk": 0, "step_done": 0.1}),
         dry_run=False,
         app_response_timeout_s=0.01,
         **{"max_turns": 6, **cfg},
@@ -346,7 +372,7 @@ def test_the_same_actions_three_turns_running_stop_the_run():
 def test_doing_something_different_after_the_warning_continues():
     scripts = ["click 746 519\n", "click 746 519\n", "click 100 200\n", 'done "opened"\n']
     brain, provider, backend, _ = _live(
-        scripts, decider=FakeDecider({"risk": 0, "step_done": 0.9}), early_done_threshold=None
+        scripts, decider=StubDecider({"risk": 0, "step_done": 0.9}), early_done_threshold=None
     )
     result = asyncio.run(brain.run("open the video"))
     assert result.status == "done" and result.turns == 4 and _clicks(backend) == 3
@@ -355,7 +381,7 @@ def test_doing_something_different_after_the_warning_continues():
 def test_a_repeated_line_is_skipped_but_the_rest_of_the_turn_runs():
     scripts = ["click 746 519\n", "click 746 519\n", 'click 746 519\ntype "cats"\n', 'done "searched"\n']
     brain, provider, backend, _ = _live(
-        scripts, decider=FakeDecider({"risk": 0, "step_done": 0.9}), early_done_threshold=None
+        scripts, decider=StubDecider({"risk": 0, "step_done": 0.9}), early_done_threshold=None
     )
     result = asyncio.run(brain.run("search cats"))
     assert result.status == "done" and _clicks(backend) == 2

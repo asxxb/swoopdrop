@@ -84,12 +84,9 @@ struct ModelArt: View {
     func on(_ names: [String]) -> Bool { names.contains(selected) }
     var body: some View {
         ZStack {
-            SkyChip(text: "ChatGPT plan", icon: "bubble.left.fill", on: on([ChatGPTPlan.providerName])).offset(x: -205, y: -24)
-            SkyChip(text: "OpenAI", icon: "key.fill", on: on(["OpenAI"])).offset(x: -95, y: 22)
-            SkyChip(text: "Ollama, on this Mac", icon: "desktopcomputer", on: on(["Local"])).offset(x: -255, y: 28)
-            SkyChip(text: "OpenRouter", on: selected == "OpenRouter").offset(x: 118, y: -26)
-            SkyChip(text: "Anthropic", on: selected == "Anthropic").offset(x: 235, y: 10)
-            SkyChip(text: "Gemini", on: selected == "Gemini").offset(x: 112, y: 30)
+            SkyChip(text: "OpenAI-compatible", icon: "key.fill", on: on(["OpenAI-compatible"])).offset(x: -115, y: -22)
+            SkyChip(text: "Ollama, on this Mac", icon: "desktopcomputer", on: on(["Local"])).offset(x: -225, y: 24)
+            SkyChip(text: "Demo", icon: "play.fill", on: on(["Demo"])).offset(x: 155, y: 12)
             BuddyView(state: .thinking).scaleEffect(2.0)
         }
         .environment(\.colorScheme, .light)

@@ -12,8 +12,29 @@ from PIL import Image
 from ws_test_server import socket_dir, ws_connection
 
 from swoopdrop.config import Config
-from swoopdrop.decide.fake import FakeDecider
+from swoopdrop.decide.base import Answer
 from swoopdrop.providers.fake import FakeProvider
+
+
+class _StubDecider:
+    name = "stub"
+
+    def __init__(self, answers=None):
+        self.answers = answers or {}
+        self.calls = []
+
+    async def decide(self, questions, *, text: str = "", images=(), state=None):
+        self.calls.append({"questions": [q.name for q in questions], "text": text})
+        out = []
+        for q in questions:
+            a = Answer(q.name, q.kind, backend=self.name)
+            v = self.answers.get(q.name, 0.0)
+            if q.kind == "predicate":
+                a.probability = float(v)
+            else:
+                a.score = float(v)
+            out.append(a)
+        return out
 from swoopdrop.server import Hub
 from swoopdrop.server.session import HEADER, Session
 from swoopdrop.server.dispatch import WireGate, stale
@@ -46,7 +67,7 @@ async def until(ws, kind, **fields):
 
 @asynccontextmanager
 async def client(mode="dry-run", **create):
-    hub = Hub(Config(provider="fake", decider="fake", stt="fake:search"))
+    hub = Hub(Config(provider="fake", decider="local", stt="fake:search"))
     with socket_dir() as tmp:
         async with ws_connection(hub.websocket, tmp + "/ws") as ws:
             await send(
@@ -214,8 +235,8 @@ def test_stale_replans(monkeypatch):
 
 
 def test_wire_gate_honors_risk_check_off_in_dry_run_only():
-    decider = FakeDecider({"risk": 4})
-    s = Session(Config(decider="fake", risk_check="off"))
+    decider = _StubDecider({"risk": 4})
+    s = Session(Config(decider="local", risk_check="off"))
     try:
         s.cmd_id = "c_test"
         assert s.mode == "dry-run"
@@ -230,8 +251,8 @@ def test_wire_gate_honors_risk_check_off_in_dry_run_only():
 @pytest.mark.parametrize("mode", ["background", "drive"])
 def test_wire_gate_still_asks_in_live_modes_with_risk_check_off(mode):
     # A config file must not turn off the send/delete/pay confirmation when input is real.
-    decider = FakeDecider({"risk": 4})
-    s = Session(Config(decider="fake", risk_check="off"))
+    decider = _StubDecider({"risk": 4})
+    s = Session(Config(decider="local", risk_check="off"))
     try:
         s.cmd_id = "c_test"
         s.mode = mode
@@ -424,31 +445,8 @@ def test_port_probes_do_not_log_handshake_tracebacks(monkeypatch):
         log.removeHandler(handler)
 
 
-@pytest.mark.parametrize(
-    "stt, label",
-    [
-        ("openai:gpt-4o-mini-transcribe", "OpenAI"),
-        ("groq:whisper-large-v3-turbo", "Groq"),
-        ("gemini:gemini-3.5-flash-lite", "Gemini"),
-        ("deepseek:asr", "DeepSeek"),
-    ],
-)
-def test_missing_speech_key_names_the_configured_vendor(monkeypatch, stt, label):
-    async def run():
-        async with client() as (ws, s):
-            s.cfg.stt = stt
-            monkeypatch.setattr(Config, "api_key", lambda self, vendor: None)
-            # Not silence: the brain never transcribes a silent recording.
-            await ws.send(HEADER.pack(2, 0, 1) + b"\x00\x10\x00\xf0" * 40)
-            await send(ws, "input.audio.end")
-            message = (await until(ws, "error", code="audio"))["message"]
-            assert message == f"Voice needs an API key for {label}. You can still type."
-
-    asyncio.run(run())
-
-
 def test_push_to_talk_over_the_cap_says_so_and_sends_nothing(monkeypatch):
-    """Past 120 s (DeepSeek's cap, and the most the brain keeps) push to talk
+    """Past 120 s (the most the brain keeps) push to talk
     used to answer every extra chunk with "Invalid event or busy session".
     Now the rest is dropped quietly, the end says so plainly, and no audio
     leaves the Mac."""
@@ -459,8 +457,8 @@ def test_push_to_talk_over_the_cap_says_so_and_sends_nothing(monkeypatch):
 
     async def run():
         async with client() as (ws, s):
-            s.cfg.stt = "deepseek:asr"
-            monkeypatch.setattr(Config, "api_key", lambda self, vendor: "test-key" if vendor == "deepseek" else None)
+            s.cfg.stt = "openai-compatible:whisper-1"
+            monkeypatch.setattr(Config, "api_key", lambda self, vendor: "test-key" if vendor == "openai-compatible" else None)
             # 121 s at 24 kHz, 16-bit mono: audible, sent in chunks like the app does.
             chunk = b"\x00\x10\x00\xf0" * 12000  # 1 s
             for i in range(121):

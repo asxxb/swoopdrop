@@ -5,24 +5,18 @@ import Testing
 @Suite struct BrainLaunchTests {
     static let fake = "sk-or-v1-" + String(repeating: "x", count: 16)  // synthetic, built at runtime
     @Test func providerSpecUsesModelOrDefault() {
-        #expect(BrainLaunch.spec(provider: "OpenRouter", model: "google/gemini-3.1-flash-lite") == "openrouter:google/gemini-3.1-flash-lite")
-        #expect(BrainLaunch.spec(provider: "Anthropic", model: "  ") == "anthropic:claude-haiku-5-5")
+        #expect(BrainLaunch.spec(provider: "OpenAI-compatible", model: "gpt-4o") == "openai-compatible:gpt-4o")
+        #expect(BrainLaunch.spec(provider: "OpenAI-compatible", model: "  ") == "openai-compatible:default")
         #expect(BrainLaunch.spec(provider: "Local", model: "llava") == "ollama:llava")
         #expect(BrainLaunch.spec(provider: "Demo", model: "") == "fake:demo")
-        #expect(BrainLaunch.spec(provider: "openai", model: "gpt-6-luna") == "openai:gpt-6-luna")
-        #expect(BrainLaunch.keyAccounts == ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY",
-                                            "DEEPSEEK_API_KEY"])
-        #expect(BrainLaunch.spec(provider: "DeepSeek", model: "") == "deepseek:deepseek-flash")
+        #expect(BrainLaunch.keyAccounts == ["OPENAI_COMPATIBLE_API_KEY"])
         #expect(BrainLaunch.provider(named: "Demo").keyAccount == nil)
     }
 
-    @Test func brainGetsTheSelectedProvidersKeyNotEveryKey() {
-        #expect(BrainLaunch.brainKeyAccounts(provider: "OpenRouter", liveProvider: "gemini-live:gemini-4-live")
-            == ["OPENROUTER_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"])
-        #expect(BrainLaunch.brainKeyAccounts(provider: "Anthropic", liveProvider: "openai-realtime:gpt-realtime")
-            == ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"])
-        #expect(BrainLaunch.brainKeyAccounts(provider: "Demo", liveProvider: "gemini-live:x") == ["GEMINI_API_KEY", "OPENAI_API_KEY"])
-        #expect(!BrainLaunch.brainKeyAccounts(provider: "OpenAI", liveProvider: "openai:x").contains("OPENROUTER_API_KEY"))
+    @Test func brainGetsTheCompatibleKey() {
+        #expect(BrainLaunch.brainKeyAccounts(provider: "OpenAI-compatible") == ["OPENAI_COMPATIBLE_API_KEY"])
+        #expect(BrainLaunch.brainKeyAccounts(provider: "Demo") == ["OPENAI_COMPATIBLE_API_KEY"])
+        #expect(BrainLaunch.brainKeyAccounts(provider: "Local") == ["OPENAI_COMPATIBLE_API_KEY"])
     }
 
     @Test func childEnvironmentCarriesKeysAndOnlyTheirNames() {
@@ -43,9 +37,9 @@ import Testing
     }
 
     @Test func externalBrainNoteSaysKeysStayInTheApp() {
-        let n = BrainLaunch.externalBrainNote(brainURL: "ws://127.0.0.1:8765/v1/session", provider: "OpenRouter", keySaved: true)
-        #expect(n.contains("already running") && n.contains("started outside the app") && n.contains("OPENROUTER_API_KEY"))
-        #expect(!BrainLaunch.externalBrainNote(brainURL: "u", provider: "OpenRouter", keySaved: false).contains("outside the app"))
+        let n = BrainLaunch.externalBrainNote(brainURL: "ws://127.0.0.1:8765/v1/session", provider: "OpenAI-compatible", keySaved: true)
+        #expect(n.contains("already running") && n.contains("started outside the app") && n.contains("OPENAI_COMPATIBLE_API_KEY"))
+        #expect(!BrainLaunch.externalBrainNote(brainURL: "u", provider: "OpenAI-compatible", keySaved: false).contains("outside the app"))
         #expect(!BrainLaunch.externalBrainNote(brainURL: "u", provider: "Demo", keySaved: true).contains("key"))
     }
 
@@ -68,10 +62,10 @@ import Testing
         #expect(BrainLaunch.provider(named: "Demo").scripted)
         #expect(BrainLaunch.providers.filter(\.scripted).map(\.name) == ["Demo"])
         // Real models keep the requested mode; Drive still needs consent.
-        #expect(BrainLaunch.effectiveMode(requested: .drive, provider: "OpenAI", driveConsent: true) == .drive)
-        #expect(BrainLaunch.effectiveMode(requested: .drive, provider: "OpenAI", driveConsent: false) == .background)
+        #expect(BrainLaunch.effectiveMode(requested: .drive, provider: "OpenAI-compatible", driveConsent: true) == .drive)
+        #expect(BrainLaunch.effectiveMode(requested: .drive, provider: "OpenAI-compatible", driveConsent: false) == .background)
         #expect(BrainLaunch.effectiveMode(requested: .background, provider: "Local", driveConsent: false) == .background)
-        #expect(BrainLaunch.effectiveMode(requested: .dryRun, provider: "Gemini", driveConsent: true) == .dryRun)
+        #expect(BrainLaunch.effectiveMode(requested: .dryRun, provider: "Local", driveConsent: true) == .dryRun)
     }
 
     @Test func onlyLocalURLsAreStarted() {

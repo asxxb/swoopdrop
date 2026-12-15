@@ -329,23 +329,15 @@ def test_cloud_transcription_gets_the_language_too(monkeypatch):
         return httpx.AsyncClient(transport=httpx.MockTransport(handler))
 
     monkeypatch.setattr("swoopdrop.audio.stt.client", fake_client)
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-0000000000000000")
-    cfg = Config(stt="openai:gpt-4o-mini-transcribe", stt_language="pt-BR")
+    monkeypatch.setenv("OPENAI_COMPATIBLE_API_KEY", "sk-test-0000000000000000")
+    cfg = Config(stt="openai-compatible:", stt_language="pt-BR")
     cfg.stt_language = normalize_language(cfg.stt_language)
     stt = make_stt(cfg.stt, cfg)
     assert isinstance(stt, OpenAITranscription) and not isinstance(stt, LocalWhisper)
     assert asyncio.run(stt.transcribe(b"\0\0" * 1600, 16000)) == "hola"
     assert stt.last_request["language"] == "pt"
     assert b'name="language"\r\n\r\npt\r\n' in seen["body"]
-    assert seen["url"].endswith("/audio/transcriptions") and urls == ["https://api.openai.com/v1"]
-
-
-def test_gemini_transcription_names_the_language_in_its_prompt():
-    from swoopdrop.audio.stt import GeminiTranscription
-
-    es = make_stt("gemini:gemini-3.5-flash-lite", Config(stt_language="es"))
-    assert isinstance(es, GeminiTranscription) and es.prompt.startswith("The speaker uses Spanish.")
-    assert make_stt("gemini:x", Config()).prompt == GeminiTranscription._PROMPT
+    assert seen["url"].endswith("/audio/transcriptions") and urls == ["http://localhost:8000/v1"]
 
 
 # ------------------------------------------------------------------ doctor
@@ -361,8 +353,8 @@ def test_doctor_says_whether_the_local_server_answers(offline, whisper):
 
     line, fix = voice_check(cfg, probe=down)
     assert "not running" in line and "whisper-server --host 127.0.0.1" in fix
-    line, fix = voice_check(Config(stt="openai:gpt-4o-mini-transcribe"))
-    assert "sent to https://api.openai.com/v1" in line
+    line, fix = voice_check(Config(stt="openai-compatible:"))
+    assert "sent to http://localhost:8000/v1" in line
     assert asyncio.run(probe_local("http://10.0.0.1:8178/v1")).startswith("REFUSED")
 
 
@@ -537,55 +529,6 @@ def test_spanish_request_drives_a_dry_run_session_through_the_scripted_model(off
     assert "the user speaks Spanish" in prompt
     assert planner.calls[0]["messages"][1].content.startswith(f"Task: {SPANISH}")
     assert offline == []
-
-
-def test_live_mode_is_refused_while_voice_stays_on_the_mac():
-    from swoopdrop.server.session import Session
-
-    class WS:
-        sent = []
-
-        async def send(self, msg):
-            self.sent.append(json.loads(msg))
-
-    async def run():
-        s = Session(Config(stt="whisper-local", live_provider="gemini-live:gemini-4-live"), ws=WS())
-        with pytest.raises(ValueError, match="voice stays on this Mac"):
-            await s.live_start()
-        assert s.live is None
-        return WS.sent
-
-    sent = asyncio.run(run())
-    assert sent[-1]["type"] == "live.state" and sent[-1]["data"]["on"] is False
-
-
-def test_instant_commands_never_open_live_while_voice_stays_local():
-    """Instant commands (no model) run next to the Live refusal: they take
-    their own path, never create a live agent, and a live.start on the wire
-    after one is still refused."""
-    from swoopdrop.server.session import Session
-
-    class WS:
-        sent = []
-
-        async def send(self, msg):
-            self.sent.append(json.loads(msg))
-
-    async def run():
-        cfg = Config(stt="whisper-local", live_provider="gemini-live:gemini-4-live", decider="local", max_seconds=0.5)
-        s = Session(cfg, ws=WS())
-        task = await s.start("scroll down")
-        assert task and s.job is not None
-        await s.job  # no frame here, so it stops with a plain error; it never reaches a model
-        assert s.live is None
-        with pytest.raises(ValueError, match="voice stays on this Mac"):
-            await s.receive(json.dumps({"type": "live.start", "data": {}}))
-        assert s.live is None
-        return WS.sent
-
-    sent = asyncio.run(run())
-    assert not any(e["type"] == "live.state" and e["data"].get("on") for e in sent)
-    assert [e for e in sent if e["type"] == "live.state"][-1]["data"]["on"] is False
 
 
 I18N = Path(__file__).resolve().parents[1] / "docs" / "i18n"  # dev repo only, not exported

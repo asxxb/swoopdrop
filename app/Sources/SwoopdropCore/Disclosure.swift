@@ -4,17 +4,10 @@ import Foundation
 /// the wording is tested and the same in onboarding, the popover and the
 /// menu bar.
 public enum Disclosure {
-    /// The company that receives data for a brain vendor prefix; nil when
-    /// nothing leaves the Mac (a local model, the scripted Demo).
+    /// The recipient for a brain vendor prefix; nil when nothing leaves the Mac.
     public static func company(vendor: String) -> String? {
         switch vendor.lowercased() {
-        case "openrouter": return "OpenRouter"
-        case "openai", "openai-realtime", "realtime": return "OpenAI"
-        case "chatgpt", "codex": return "OpenAI"  // ChatGPT plan: screenshots go to OpenAI through the Codex CLI
-        case "anthropic": return "Anthropic"
-        case "gemini", "gemini-live", "gemini-computer-use": return "Google"
-        case "deepseek": return "DeepSeek"
-        case "dashscope", "qwen", "qwen-omni": return "Alibaba Cloud"
+        case "openai-compatible": return "OpenAI-compatible server"
         default: return nil
         }
     }
@@ -49,26 +42,16 @@ public enum Disclosure {
         return "\(company) (\(routed) model)"
     }
 
-    /// Who receives data while Swoopdrop runs: the planner's company (with the
-    /// model's company when a router forwards it), the Live model's (pass it
-    /// only while Live is on), and OpenAI when its key is saved
-    /// (push-to-talk speech-to-text and the safety check).
-    /// `localBaseURL`: where the Local (Ollama) model runs. Only a loopback
-    /// address keeps frames on this Mac; any other host is named.
-    /// `voiceLocal`: the connected brain reported that speech-to-text runs on
-    /// this Mac (`session.created.voice_local`). It refuses Live, so no voice
-    /// goes to the Live model's company and it is not named. OpenAI stays
-    /// named with its key saved: the safety check still uses it.
-    public static func recipients(provider: String, model: String? = nil, liveProvider: String?, openAIKey: Bool,
+    /// Who receives data while Swoopdrop runs: the planner's endpoint (when
+    /// remote) and the speech-to-text endpoint when an API key is saved and
+    /// voice is not running locally on this Mac.
+    public static func recipients(provider: String, model: String? = nil, apiKey: Bool,
                                   localBaseURL: String? = nil, voiceLocal: Bool = false) -> [String] {
         var out: [String] = []
         func add(_ name: String?) { if let name, !out.contains(name) { out.append(name) } }
         add(plannerName(provider: provider, model: model))
         if BrainLaunch.provider(named: provider).vendor == "ollama" { add(localServer(baseURL: localBaseURL)) }
-        if !voiceLocal, let live = liveProvider, let vendor = live.split(separator: ":").first {
-            add(company(vendor: String(vendor)))
-        }
-        if openAIKey { add("OpenAI") }
+        if apiKey && !voiceLocal { add("OpenAI-compatible server") }
         return out
     }
 
@@ -139,15 +122,12 @@ public enum Disclosure {
     /// Memory with a model on this Mac: nothing leaves it.
     public static let memoryLocal = "Memory is on: your recent tasks and stated preferences stay on this Mac in ~/.swoopdrop."
 
-    /// The first-run screen for the current setup. The Live model's company
-    /// is named only while Live is on: with Live off nothing goes to it, so
-    /// the Demo model with Live off and no OpenAI key stays on this Mac.
-    /// Turning Live on later asks again with it named (`Consent`).
-    public static func firstRun(provider: String, model: String?, liveProvider: String, liveOn: Bool,
-                                openAIKey: Bool, localBaseURL: String? = nil, voiceLocal: Bool = false,
+    /// The first-run screen for the current setup.
+    public static func firstRun(provider: String, model: String?,
+                                apiKey: Bool, localBaseURL: String? = nil, voiceLocal: Bool = false,
                                 memoryOn: Bool = false) -> String {
-        firstRun(recipients: recipients(provider: provider, model: model, liveProvider: liveOn ? liveProvider : nil,
-                                        openAIKey: openAIKey, localBaseURL: localBaseURL, voiceLocal: voiceLocal),
+        firstRun(recipients: recipients(provider: provider, model: model,
+                                        apiKey: apiKey, localBaseURL: localBaseURL, voiceLocal: voiceLocal),
                  voiceLocal: voiceLocal, memoryOn: memoryOn)
     }
 

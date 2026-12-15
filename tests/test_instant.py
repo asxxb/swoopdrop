@@ -444,7 +444,7 @@ def test_unmatched_text_still_goes_to_the_model(monkeypatch):
     monkeypatch.setattr("swoopdrop.server.session.get_provider", provider)
 
     async def run():
-        async with client("dry-run", decider="fake") as (ws, s):
+        async with client("dry-run", decider="local") as (ws, s):
             await send(ws, "input.text.append", text="find the cheapest flight")
             await until(ws, "computer.label.updated", label="Thinking")
             await ack(ws, (await until(ws, "computer.commands"))["cmds"][0])  # the model's done line

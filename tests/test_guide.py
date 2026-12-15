@@ -42,9 +42,6 @@ def test_point_lines_parse():
     assert parse_line("point 40 18", width=W, height=H).args["label"] == ""
     assert parse_line("point(40, 18)", width=W, height=H).verb == "point_at"
     assert parse_line("- point 40, 18: 'Here'", width=W, height=H).args["label"] == "Here"
-    # The pointer lane keeps its own form: one quoted instruction, no numbers.
-    lane = parse_line('point "Click the Apply button"')
-    assert lane.verb == "point" and lane.args["text"] == "Click the Apply button"
     for line, why in [
         ('point 500 18 "x"', "outside screenshot"),
         ("point 40 18 Search box", "optional quoted label"),
@@ -128,7 +125,6 @@ ACTING = [
     "press #1",
     'type #1 "Jev"',
     "focus #1",
-    'point "Click Search"',
 ]
 SHOWING = [
     'say "Search is at the top."',
@@ -239,7 +235,7 @@ def test_wire_sink_refuses_acting_lines_in_guide_even_without_the_brain():
 
     sink = WireSink.__new__(WireSink)
     sink.s, sink.scripted = S(), False
-    for line in ACTING[:-1]:  # the pointer lane line never reaches a sink
+    for line in ACTING:
         cmd = parse_line(line, width=W, height=H, elements=table(FIELD))
         res = asyncio.run(sink.execute(cmd, None))
         assert res.error and res.error.startswith("guide_mode"), line
@@ -249,8 +245,6 @@ def test_prompt_switches_with_guide():
     assert system_prompt(guide=True) != system_prompt()
     grid = system_prompt(NORM1000, guide=True)
     assert "0-1000 grid" in grid and "pixels in the attached screenshot" not in grid
-    # The pointer lane is never offered in Guide.
-    assert 'point "Click' not in system_prompt(guide=True, pointer=True)
     ctx = build_context(
         task="where?",
         frame=Frame(b"", W, H, 0),
@@ -279,7 +273,7 @@ def test_where_do_i_search_points_at_the_search_field(monkeypatch):
     monkeypatch.setattr("swoopdrop.server.session.get_provider", lambda *_: planner)
 
     async def run():
-        async with client(mode="guide", decider="fake") as (ws, s):
+        async with client(mode="guide", decider="local") as (ws, s):
             await send(ws, "ax.elements", **payload(FIELD, SEARCH, SEND, RESULT))
             await asyncio.sleep(0.05)
             await send(ws, "input.text.append", text="where do I search")

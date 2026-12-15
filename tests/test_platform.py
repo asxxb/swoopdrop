@@ -54,7 +54,7 @@ def test_session_create_reads_the_platform(monkeypatch):
     monkeypatch.setattr(platforms, "sys", SimpleNamespace(platform="darwin"))
 
     async def create(**extra):
-        s = Session(Config(provider="fake", decider="fake"))
+        s = Session(Config(provider="fake", decider="local"))
         try:
             await s.create({"mode": "dry-run", "modes": ["dry-run"], **extra})
             return s.platform, s.brain().cfg.platform, WireGate(s, None)
@@ -106,7 +106,7 @@ def test_instant_zoom_uses_ctrl_off_macos():
 
 def test_a_windows_session_plans_ctrl_end_to_end():
     async def run():
-        hub = Hub(Config(provider="fake", decider="fake", stt="fake:search"))
+        hub = Hub(Config(provider="fake", decider="local", stt="fake:search"))
         with socket_dir() as tmp:
             async with ws_connection(hub.websocket, tmp + "/ws") as ws:
                 await send(ws, "session.create", mode="dry-run", modes=["dry-run"], platform="windows")
