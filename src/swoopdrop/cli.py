@@ -359,13 +359,14 @@ def doctor_fixes(
     usable = bool(key_vendors) or bool(local_up)
     if not usable and sys.platform == "win32":
         fixes.append(
-            "No model is reachable. Set $env:OPENROUTER_API_KEY in PowerShell or start Ollama. "
+            "No model is reachable. Set $env:OPENAI_COMPATIBLE_API_KEY and SWOOPDROP_OPENAI_COMPATIBLE_BASE_URL "
+            "(or configure base_urls.openai-compatible). "
             "For an offline demo run swoopdrop run --provider fake:demo --text hi"
         )
     elif not usable:
         fixes.append(
-            "No model is reachable: no API key in the environment and no local server running. Pick one: "
-            "export OPENAI_COMPATIBLE_API_KEY=... with a base URL, or start Ollama (ollama serve). "
+            "No model is reachable: set OPENAI_COMPATIBLE_API_KEY and configure a base URL "
+            "(SWOOPDROP_OPENAI_COMPATIBLE_BASE_URL or [base_urls].openai-compatible in config). "
             "Using the app instead? Paste the key in Swoopdrop.app > Settings > Models; the app hands it "
             "only to the brain it starts, not to this terminal. To try it with no model at all: "
             "swoopdrop run --provider fake:demo --text hi"
