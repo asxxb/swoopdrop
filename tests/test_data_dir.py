@@ -1,8 +1,7 @@
-"""~/.swoopdrop holds the brain's control socket, so it must stay private (0700)."""
+"""~/.swoopdrop holds local state, so it must stay private (0700)."""
 
 import pytest
 
-from swoopdrop.server import socket_path
 from swoopdrop.tasks import TaskStore
 
 
@@ -19,24 +18,3 @@ def home(tmp_path, monkeypatch):
 def test_task_store_creates_a_private_data_dir(home):
     TaskStore(home / ".swoopdrop" / "tasks.sqlite").close()
     assert mode(home / ".swoopdrop") == 0o700
-
-
-def test_cli_then_brain_works_on_a_fresh_home(home):
-    TaskStore(home / ".swoopdrop" / "tasks.sqlite").close()
-    assert socket_path(8765) == home / ".swoopdrop" / "control-8765.sock"
-
-
-def test_brain_tightens_a_dir_others_could_only_read(home):
-    (home / ".swoopdrop").mkdir(mode=0o755)
-    (home / ".swoopdrop").chmod(0o755)
-    socket_path(8765)
-    assert mode(home / ".swoopdrop") == 0o700
-
-
-@pytest.mark.parametrize("unsafe", [0o775, 0o777, 0o757])
-def test_brain_still_refuses_a_dir_others_could_write(home, unsafe):
-    (home / ".swoopdrop").mkdir()
-    (home / ".swoopdrop").chmod(unsafe)
-    with pytest.raises(PermissionError):
-        socket_path(8765)
-    assert mode(home / ".swoopdrop") == unsafe

@@ -8,12 +8,10 @@ from io import BytesIO
 
 import pytest
 from PIL import Image
-from mcp.shared.memory import create_connected_server_and_client_session
 
 from ws_test_server import socket_dir, ws_connection
 
 from swoopdrop.config import Config
-from swoopdrop.mcp import build
 from swoopdrop.decide.fake import FakeDecider
 from swoopdrop.providers.fake import FakeProvider
 from swoopdrop.server import Hub
@@ -267,7 +265,6 @@ def test_region_freshness():
 
 
 def test_brain_rejects_browser_origins_and_bad_handshakes(monkeypatch):
-    from pathlib import Path
     from websockets.asyncio.client import connect
     from websockets.asyncio.server import serve as listen
     from websockets.exceptions import InvalidStatus, ConnectionClosedError
@@ -283,7 +280,6 @@ def test_brain_rejects_browser_origins_and_bad_handshakes(monkeypatch):
                 yield listener
 
         monkeypatch.setattr(server, "listen", capture_port)
-        monkeypatch.setattr(server, "socket_path", lambda port: Path(directory) / "test.sock")
         task = asyncio.create_task(server.serve("127.0.0.1", 0, Config()))
         try:
             uri = f"ws://127.0.0.1:{await asyncio.wait_for(ready, 5)}/v1/session"
@@ -299,138 +295,6 @@ def test_brain_rejects_browser_origins_and_bad_handshakes(monkeypatch):
         finally:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
-
-    with socket_dir() as directory:
-        asyncio.run(run())
-
-
-def test_http_auth(monkeypatch):
-    import httpx
-    import secrets
-
-    monkeypatch.delenv("SWOOPDROP_MCP_TOKEN", raising=False)
-    with pytest.raises(ValueError, match="SWOOPDROP_MCP_TOKEN"):
-        build(http=True).streamable_http_app()
-    token = secrets.token_hex(32)
-    monkeypatch.setenv("SWOOPDROP_MCP_TOKEN", token)
-
-    async def run():
-        app = build(http=True).streamable_http_app()
-        async with (
-            app.router.lifespan_context(app),
-            httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8766") as c,
-        ):
-            auth = ("Authorization", "Bearer " + token)
-            for headers in ([], [("Authorization", "Bearer wrong")], [auth, auth]):
-                assert (await c.post("/mcp", headers=headers)).status_code == 401
-            response = await c.post(
-                "/mcp",
-                headers=[auth, ("Accept", "application/json, text/event-stream")],
-                json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
-            )
-            assert response.status_code == 200 and "swoopdrop_observe" in response.text
-
-    asyncio.run(run())
-
-
-def test_sdk_tools():
-    async def run():
-        async with (
-            client() as (ws, s),
-            create_connected_server_and_client_session(build(s)) as c,
-        ):
-            tools = (await c.list_tools()).tools
-            assert len(tools) == 9 and all(t.description and t.inputSchema for t in tools)
-            assert (await c.call_tool("swoopdrop_observe", {})).content[1].mimeType == "image/jpeg"
-            assert (await c.call_tool("swoopdrop_set_mode", {"mode": "drive"})).isError
-            q = dict(name="ok", kind="predicate", instructions="Ready?")
-            assert "probability" in (await c.call_tool("swoopdrop_decide", {"questions": [q]})).content[0].text
-            assert "denied" in (await c.call_tool("swoopdrop_act", {"lines": ['type "sudo test"']})).content[0].text
-            assert (await c.call_tool("swoopdrop_act", {"lines": ["click 500 500"]})).isError
-            result = await c.call_tool("swoopdrop_run_task", {"text": "hello"})
-            key = json.loads(result.content[0].text)["task_id"]
-            await until(ws, "computer.commands")
-            assert not (await c.call_tool("swoopdrop_stop", {})).isError
-            assert "stopped" in (await c.call_tool("swoopdrop_task_status", {"id": key})).content[0].text
-            assert "hello" in (await c.call_tool("swoopdrop_tasks", {})).content[0].text
-
-    asyncio.run(run())
-
-
-def test_local_observe_uses_capture_settings(monkeypatch):
-    from base64 import b64decode
-
-    from swoopdrop.capture.capturer import Capturer
-    from swoopdrop.capture.gate import downscale
-    from swoopdrop.types import DisplayGeometry
-
-    screen = Image.new("RGB", (128, 96), "white")
-    display = DisplayGeometry(1, 0, 0, 128, 96, 1)
-
-    class Backend:
-        name = "synthetic"
-
-        def grab(self, display, max_edge):
-            return downscale(screen, max_edge)
-
-    def capture_one(self):
-        self.capture_once()
-        return self
-
-    monkeypatch.setattr("swoopdrop.capture.displays.pick_display", lambda _: display)
-    monkeypatch.setattr("swoopdrop.capture.backends.make_backend", lambda *_: Backend())
-    monkeypatch.setattr(Capturer, "start", capture_one)
-
-    async def run():
-        cfg = Config(
-            fps=1.0,
-            max_edge=64,
-            jpeg_quality=50,
-            change_threshold=4.0,
-            heartbeat_s=5.0,
-        )
-        session = Session(cfg)
-        async with create_connected_server_and_client_session(build(session)) as client:
-            result = await client.call_tool("swoopdrop_observe", {})
-        assert not result.isError
-        with Image.open(BytesIO(b64decode(result.content[1].data))) as image:
-            assert image.size == (64, 48)
-        assert session.capture.fps == cfg.fps
-        assert session.capture.jpeg_quality == cfg.jpeg_quality
-        assert session.capture.gate.threshold == cfg.change_threshold
-        assert session.capture.gate.heartbeat_s == cfg.heartbeat_s
-
-    asyncio.run(run())
-
-
-def test_fallback_starts_capture_and_simulates(monkeypatch, tmp_path):
-    from swoopdrop.mcp import Bridge
-    from swoopdrop.capture.capturer import Capturer
-    from swoopdrop.types import DisplayGeometry, Frame
-
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("swoopdrop.mcp.socket_path", lambda _: "unused")
-    monkeypatch.setattr("swoopdrop.mcp.load_config", lambda: Config(provider="fake", decider="fake"))
-    display = DisplayGeometry(1, 0, 0, 128, 96, 1)
-    monkeypatch.setattr("swoopdrop.capture.displays.pick_display", lambda _: display)
-    monkeypatch.setattr("swoopdrop.capture.backends.make_backend", lambda *_: None)
-
-    def fake_start(self):
-        self.ring.push(Frame(frame()[13:], 128, 96, 0, display=display))
-        return self
-
-    monkeypatch.setattr(Capturer, "start", fake_start)
-
-    async def run():
-        bridge = Bridge()
-        try:
-            assert (await bridge.call("observe"))["mode"] == "dry-run"
-            assert "simulated" in (await bridge.call("act", lines=["click 2 3"]))[0]
-            for mode in ("background", "drive"):
-                with pytest.raises(ValueError):
-                    await bridge.call("set_mode", mode=mode)
-        finally:
-            await bridge.close()
 
     asyncio.run(run())
 
@@ -503,7 +367,6 @@ def test_port_probes_do_not_log_handshake_tracebacks(monkeypatch):
     clients send Connection: close. Neither is worth a traceback in
     brain.log. A malformed request still is."""
     import logging
-    from pathlib import Path
     from websockets.asyncio.server import serve as listen
     from swoopdrop import server
 
@@ -527,7 +390,6 @@ def test_port_probes_do_not_log_handshake_tracebacks(monkeypatch):
                 yield listener
 
         monkeypatch.setattr(server, "listen", capture_port)
-        monkeypatch.setattr(server, "socket_path", lambda port: Path(directory) / "test.sock")
         task = asyncio.create_task(server.serve("127.0.0.1", 0, Config()))
         try:
             port = await asyncio.wait_for(ready, 5)
@@ -557,8 +419,7 @@ def test_port_probes_do_not_log_handshake_tracebacks(monkeypatch):
             await asyncio.gather(task, return_exceptions=True)
 
     try:
-        with socket_dir() as directory:
-            asyncio.run(run())
+        asyncio.run(run())
     finally:
         log.removeHandler(handler)
 

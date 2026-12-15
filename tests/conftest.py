@@ -49,9 +49,6 @@ WINDOWS_KNOWN_FAILURES: dict[str, str] = {
     # tests/test_config_errors.py
     "tests/test_config_errors.py::test_explicit_config_expands_home": "Path.home() on Windows ignores the HOME the test sets",
     # tests/test_data_dir.py
-    "tests/test_data_dir.py::test_brain_still_refuses_a_dir_others_could_write": POSIX_MODES,
-    "tests/test_data_dir.py::test_brain_tightens_a_dir_others_could_only_read": POSIX_MODES,
-    "tests/test_data_dir.py::test_cli_then_brain_works_on_a_fresh_home": "Path.home() on Windows ignores the HOME the test sets",
     "tests/test_data_dir.py::test_task_store_creates_a_private_data_dir": POSIX_MODES,
     # tests/test_elements.py
     "tests/test_elements.py::test_denied_element_text_never_reaches_the_client": TMP_PATH,
@@ -84,8 +81,6 @@ WINDOWS_KNOWN_FAILURES: dict[str, str] = {
     "tests/test_server.py::test_confirmation_approval_and_task_events": MAC_KEYS,
     "tests/test_server.py::test_consent_confirmation_and_revocation": MAC_KEYS,
     "tests/test_server.py::test_held_modifier_runs_without_confirmation_but_delete_asks": MAC_KEYS,
-    # tests/test_windows_control.py
-    "tests/test_windows_control.py::test_windows_serve_and_bridge_end_to_end": "known gap: times out on the hosted Windows runner; needs a real Windows machine",
 }
 
 

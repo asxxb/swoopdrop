@@ -1,4 +1,4 @@
-"""swoopdrop run | doctor | replay | bench | serve | mcp | update"""
+"""swoopdrop run | doctor | replay | bench | serve | update"""
 
 from __future__ import annotations
 
@@ -1161,9 +1161,6 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--runs-dir", help="write a JSONL timing log per app session here (local only)")
     serve.add_argument("--pointer", help="pointer lane for `point` lines: dexter or dexter:ws://host:port/ws")
     serve.set_defaults(func=cmd_serve)
-    mcp = sub.add_parser("mcp", help="expose local brain tools over stdio or HTTP")
-    mcp.add_argument("--http", metavar="127.0.0.1:8766")
-    mcp.set_defaults(func=cmd_mcp)
     from .update import add_parser as add_update_parser
 
     add_update_parser(sub)  # swoopdrop update check|download (design: src/swoopdrop/update.py)
@@ -1300,12 +1297,6 @@ def cmd_serve(args):
         raise
     except KeyboardInterrupt:
         return 0
-
-
-def cmd_mcp(args):
-    from .mcp import run
-
-    run(args.http)
 
 
 def main(argv: list[str] | None = None) -> int:
