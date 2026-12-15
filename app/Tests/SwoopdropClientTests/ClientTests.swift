@@ -999,4 +999,82 @@ import Testing
         #expect(overlay.model.state == .idle)
         #expect(!overlay.model.isAnimating)
     }
+
+    @MainActor @Test func captureStartsOnDemandAndStopsAfterGraceDroppingFrames() async throws {
+        let session = ClientSession(config: SessionConfig())
+        session.captureGracePeriod = 0.05
+        var starts = 0
+        var stops = 0
+        session.startCaptureOverride = { starts += 1 }
+        session.stopCaptureOverride = { stops += 1 }
+
+        // Session opens idle -> no ScreenCapturer started.
+        session.opened()
+        defer { session.close() }
+        #expect(starts == 0)
+        #expect(!session.capturing)
+
+        // Push-to-talk starts capture, keeps frames buffered, then stops after grace period.
+        session.microphoneOpen = true
+        #expect(starts == 1)
+        #expect(session.capturing)
+        let dg = DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 100, heightPt: 100, scale: 2)
+        let f = CapturedFrame(jpeg: Data([0xFF, 0xD8]), seq: 1, ts: 0.1, width: 200, height: 200, display: dg)
+        session.frames[f.seq] = f.mapping
+        session.latest = f.mapping
+        session.history.record(seq: f.seq, ts: f.ts, changedRect: f.changedRect)
+        #expect(!session.frames.isEmpty && session.latest != nil)
+
+        session.microphoneOpen = false
+        #expect(session.hasScheduledCaptureStop)
+        #expect(session.capturing)
+        try await Task.sleep(nanoseconds: 120_000_000)
+        #expect(stops == 1)
+        #expect(!session.capturing)
+        #expect(session.frames.isEmpty && session.latest == nil && session.history.entries.isEmpty)
+
+        // Task start triggers capture; grace timer is cancelled if a second task starts before it fires.
+        let thinkEnv = Envelope(type: EventType.labelUpdated, ts: 1,
+                                data: try JSONValue.from(LabelUpdated(label: "Thinking", detail: nil)))
+        let idleEnv = Envelope(type: EventType.labelUpdated, ts: 2,
+                               data: try JSONValue.from(LabelUpdated(label: "Listening", detail: nil)))
+        session.handle(thinkEnv)
+        #expect(starts == 2)
+        #expect(session.capturing)
+        session.handle(idleEnv)
+        #expect(session.hasScheduledCaptureStop)
+        try await Task.sleep(nanoseconds: 15_000_000)
+        session.handle(thinkEnv)
+        #expect(!session.hasScheduledCaptureStop)
+        #expect(stops == 1)
+
+        session.handle(idleEnv)
+        try await Task.sleep(nanoseconds: 120_000_000)
+        #expect(stops == 2)
+        #expect(!session.capturing)
+    }
+
+    @MainActor @Test func instantCommandsRunWithoutCapturedFrames() async throws {
+        var cfg = SessionConfig()
+        cfg.mode = .dryRun
+        cfg.flyToTargets = false
+        let session = ClientSession(config: cfg)
+        session.connection.sentTap = { _ in }
+        var done: [(String, ExecOutcome)] = []
+        session.events.commandDone = { done.append(($0.line, $1)) }
+
+        #expect(session.frames.isEmpty && session.latest == nil && !session.capturing)
+        session.queue = [
+            WireCommand(cmdID: "i1", line: "scroll 50 50 0 120", frameSeq: nil, mode: "dry-run"),
+            WireCommand(cmdID: "i2", line: "press control+tab", frameSeq: nil, mode: "dry-run"),
+            WireCommand(cmdID: "i3", line: "click 50 50", frameSeq: nil, mode: "dry-run"),
+            WireCommand(cmdID: "i4", line: #"type "hello""#, frameSeq: nil, mode: "dry-run"),
+        ]
+        session.pump()
+        for _ in 0..<200 where done.count < 4 {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        #expect(done.count == 4)
+        #expect(done.allSatisfy { $0.1.ok })
+    }
 }

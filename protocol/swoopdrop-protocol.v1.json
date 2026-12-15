@@ -76,7 +76,7 @@
           "ax.result", "ax.elements", "memory.set", "answer.insert", "draw.event",
           "session.created", "computer.label.updated", "computer.commands", "computer.safety.started",
           "computer.safety.finished", "confirm.request", "ink.draw", "say", "task.updated", "clock.report", "error",
-          "ax.query"
+          "ax.query", "media.capture"
         ]},
         "id": {"type": "string", "minLength": 1, "maxLength": 128},
         "session": {"type": ["string", "null"], "maxLength": 128},
@@ -108,7 +108,8 @@
         {"if": {"properties": {"type": {"const": "task.updated"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/TaskUpdated"}}}},
         {"if": {"properties": {"type": {"const": "clock.report"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/ClockReport"}}}},
         {"if": {"properties": {"type": {"const": "error"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/Error"}}}},
-        {"if": {"properties": {"type": {"const": "ax.query"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/AXQuery"}}}}
+        {"if": {"properties": {"type": {"const": "ax.query"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/AXQuery"}}}},
+        {"if": {"properties": {"type": {"const": "media.capture"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/MediaCapture"}}}}
       ]
     },
     "BrainEnvelope": {
@@ -433,6 +434,13 @@
       "type": "object", "required": ["query_id"], "additionalProperties": false,
       "properties": {"query_id": {"type": "string"}, "app": {"type": ["string", "null"]}},
       "examples": [{"query_id": "ax_1"}]
+    },
+    "MediaCapture": {
+      "x-events": ["media.capture"], "x-direction": "brain-to-client", "x-swift": "MediaCapture",
+      "description": "Brain asks the client to start streaming frames (for a task or observation) or stop after idle.",
+      "type": "object", "required": ["active"], "additionalProperties": false,
+      "properties": {"active": {"type": "boolean"}},
+      "examples": [{"active": true}, {"active": false}]
     }
   }
 }

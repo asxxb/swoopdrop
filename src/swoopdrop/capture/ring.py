@@ -41,6 +41,12 @@ class FrameRing:
     def seq(self) -> int:
         return self._seq
 
+    def clear(self) -> None:
+        """Drop all buffered frames while keeping the sequence watermark."""
+        with self._lock:
+            self._frames.clear()
+            self.last_changed_t = None
+
     def changed_after(self, t: float) -> Frame | None:
         """First kept frame marked changed with capture time > t."""
         with self._lock:

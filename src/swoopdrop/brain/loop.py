@@ -55,6 +55,7 @@ class BrainConfig:
     max_seconds: float = 120.0
     max_tokens: int = 600
     frames_per_turn: int = 1
+    first_frame_timeout_s: float = 5.0
     app_response_timeout_s: float = 1.5
     dry_run: bool = True
     verify_done: bool = True
@@ -994,7 +995,7 @@ class Brain:
         start = self.clock.now()
         if self.tasks.active() is None:
             self.tasks.add(task, activate=True)
-        first = await self.ring.wait_first(timeout=5.0)
+        first = await self.ring.wait_first(timeout=self.cfg.first_frame_timeout_s)
         if first is None:
             return RunResult("error", error="no frames captured (Screen Recording permission?)")
         if self.transcript:

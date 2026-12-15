@@ -168,17 +168,18 @@ class WireSink(Executor):
                 s.last_scroll = (s.clock.now(), cmd.args["dx"], cmd.args["dy"])
             return res
         s.validate_mode(s.mode)
-        if stale(cmd, frame, s.ring.newest(), s.clock.now()):
+        if frame.jpeg and stale(cmd, frame, s.ring.newest(), s.clock.now()):
             return ExecResult(cmd, error="stale_target")
         if cmd.verb == "inspect":
             await s.emit("ink.draw", shape="rect", params=cmd.args, color="#4285ff", ttl_ms=1200)
         item = dict(
             cmd_id=s.cmd_id,
             line=cmd.raw,
-            seq=frame.seq,
-            frame_seq=frame.seq,
             mode=s.mode,
         )
+        if frame.seq > 0:
+            item["seq"] = frame.seq
+            item["frame_seq"] = frame.seq
         if point := target(cmd, frame):
             item["target"] = point
         if cmd.verb == "copy":
@@ -316,8 +317,8 @@ class SessionBrain(Brain):
         await self.report_updates()
         return result
 
-    async def raw(self, lines):
-        frame = self.ring.newest()
+    async def raw(self, lines, *, frame=None):
+        frame = frame or self.ring.newest()
         if not frame or not lines:
             raise ValueError("need a frame and at least one command")
         table = self.elements.for_frame(frame.width, frame.height) if self.elements else None

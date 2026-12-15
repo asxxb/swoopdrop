@@ -35,6 +35,7 @@ public enum EventType {
     public static let taskUpdated = "task.updated"
     public static let clockReport = "clock.report"
     public static let error = "error"
+    public static let mediaCapture = "media.capture"
 }
 
 /// `{"type", "id", "session", "ts", "data"}`.
@@ -493,6 +494,11 @@ public struct ClockReport: Codable, Equatable, Sendable {
 public struct ErrorEvent: Codable, Equatable, Sendable {
     public var code: String
     public var message: String
+}
+
+public struct MediaCapture: Codable, Equatable, Sendable {
+    public var active: Bool
+    public init(active: Bool) { self.active = active }
 }
 
 public enum Swoopdrop {

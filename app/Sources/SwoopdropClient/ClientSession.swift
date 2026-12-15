@@ -106,12 +106,29 @@ public final class ClientSession {
     public private(set) var busy = false
     public private(set) var stopped = false
     /// Whether push-to-talk currently holds the client microphone open.
-    public var microphoneOpen = false
+    public var microphoneOpen = false {
+        didSet {
+            if microphoneOpen {
+                beginCaptureActivity()
+            } else if oldValue {
+                endCaptureActivityIfIdle()
+            }
+        }
+    }
+    /// How long after the last task or listening activity capture stays warm before stopping.
+    public var captureGracePeriod: TimeInterval = 15.0
+    var startCaptureOverride: (() -> Void)?
+    var stopCaptureOverride: (() -> Void)?
     var capturer: ScreenCapturer?
     var tap: UserInputTap?
     var history: FrameHistory
     var frames: [UInt32: Mapping] = [:]
     var latest: Mapping?
+    var nextFrameSeq: UInt32 = 0
+    var captureDemanded = false
+    var taskActive = false
+    var captureStopTimer: Timer?
+    var hasScheduledCaptureStop: Bool { captureStopTimer != nil }
     /// Runs dry-run commands. Internal so tests can read what it recorded.
     let simulation = Executor(mode: .dryRun)
     /// Changes on every stop. A command checks it on the executor queue right
@@ -246,11 +263,19 @@ public final class ClientSession {
         halt(nack: nil)
         appObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
         appObservers.removeAll()
+        captureDemanded = false
+        taskActive = false
+        captureStopTimer?.invalidate()
+        captureStopTimer = nil
         capturing = true  // no more retries
         capturer?.stop()
+        capturer = nil
         tap?.stop()
         stateTimer?.invalidate()
         blankTimer?.invalidate()
+        blankTimer = nil
+        frames.removeAll()
+        latest = nil
         connection.close()
     }
 
@@ -265,16 +290,74 @@ public final class ClientSession {
         }
         connection.send(Envelope(type: EventType.sessionCreate, ts: clock.now(), data: data))
         events.log("connected to brain, mode \(config.mode.rawValue)")
+        stateTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.publishState() }
+        if microphoneOpen { beginCaptureActivity() }
+    }
+
+    func beginCaptureActivity() {
+        guard !stopped else { return }
+        captureDemanded = true
+        captureStopTimer?.invalidate()
+        captureStopTimer = nil
+        if capturing { return }
+        if let start = startCaptureOverride {
+            capturing = true
+            start()
+            return
+        }
         if config.captureEnabled {
             startCapture()
         } else if config.blankFrames {
             startBlankFrames()
         }
-        stateTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.publishState() }
+    }
+
+    func endCaptureActivityIfIdle() {
+        guard !microphoneOpen, !taskActive else { return }
+        guard capturing || capturer != nil || blankTimer != nil || !frames.isEmpty || latest != nil || captureDemanded else {
+            return
+        }
+        captureStopTimer?.invalidate()
+        let delay = max(0, captureGracePeriod)
+        captureStopTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+            self?.stopCaptureIfIdle()
+        }
+    }
+
+    func stopCaptureIfIdle() {
+        captureStopTimer?.invalidate()
+        captureStopTimer = nil
+        guard !microphoneOpen, !taskActive else { return }
+        captureDemanded = false
+        stopCapture(reason: "idle")
+    }
+
+    func stopCapture(reason: String) {
+        captureStopTimer?.invalidate()
+        captureStopTimer = nil
+        let hadCapture = capturing || capturer != nil || blankTimer != nil || !frames.isEmpty || latest != nil
+        blankTimer?.invalidate()
+        blankTimer = nil
+        appObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
+        appObservers.removeAll()
+        capturer?.stop()
+        capturer = nil
+        capturing = false
+        frames.removeAll()
+        latest = nil
+        history = FrameHistory(staleMs: config.staleMs)
+        tables = ElementTableStore<AXNode>()
+        lastTable = nil
+        pendingElements = nil
+        if hadCapture {
+            stopCaptureOverride?()
+            events.log("capture stopped (\(reason))")
+        }
     }
 
     func startCapture() {
-        let c = ScreenCapturer(options: configCapture(), clock: clock) { [weak self] f in
+        guard capturer == nil else { return }
+        let c = ScreenCapturer(options: configCapture(), clock: clock, initialSeq: nextFrameSeq) { [weak self] f in
             DispatchQueue.main.async { self?.sendFrame(f) }
         }
         c.onLog = { [weak self] m in DispatchQueue.main.async { self?.events.log(m) } }
@@ -310,8 +393,9 @@ public final class ClientSession {
         let ws = NSWorkspace.shared.notificationCenter
         let retry: (Notification) -> Void = { [weak self] _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                guard let self, self.connection.isOpen, !self.capturing else { return }
+                guard let self, self.connection.isOpen, self.captureDemanded, !self.capturing else { return }
                 self.capturer?.stop()
+                self.capturer = nil
                 self.events.log("capture: retrying target app")
                 self.startCapture()
             }
@@ -429,16 +513,17 @@ public final class ClientSession {
     /// With no active display (screen locked and asleep, or a headless
     /// machine) they take a fixed 1440 x 900 point shape instead.
     func startBlankFrames() {
+        guard blankTimer == nil else { return }
+        capturing = true
         let display = Displays.all().first
             ?? DisplayGeometry(id: CGMainDisplayID(), x: 0, y: 0, widthPt: 1440, heightPt: 900, scale: 2)
         let map = Displays.mapping(for: display)
         guard let jpeg = Self.grayJPEG(width: map.shotW, height: map.shotH) else { return }
-        var seq: UInt32 = 0
         let tick = { [weak self] in
-            guard let self, !self.stopped else { return }
-            seq &+= 1
-            self.sendFrame(CapturedFrame(jpeg: jpeg, seq: seq, ts: self.clock.now(), width: map.shotW, height: map.shotH,
-                                         display: display))
+            guard let self, !self.stopped, self.capturing else { return }
+            self.nextFrameSeq &+= 1
+            self.sendFrame(CapturedFrame(jpeg: jpeg, seq: self.nextFrameSeq, ts: self.clock.now(),
+                                         width: map.shotW, height: map.shotH, display: display))
         }
         tick()
         blankTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in tick() }
@@ -456,6 +541,7 @@ public final class ClientSession {
     }
 
     func sendFrame(_ f: CapturedFrame) {
+        nextFrameSeq = max(nextFrameSeq, f.seq)
         guard connection.isOpen else { return }
         connection.send(media: MediaFrame(kind: .jpeg, ts: f.ts, seq: f.seq, payload: f.jpeg))
         send(EventType.mediaFrameMeta, f.meta)
@@ -564,10 +650,29 @@ public final class ClientSession {
             }
         case EventType.labelUpdated:
             if let l = try? env.payload(LabelUpdated.self) {
-                if l.label == "Paused" || l.label == "Listening" { halt(nack: nil) }
+                if l.label == "Paused" || l.label == "Listening" {
+                    halt(nack: nil)
+                    taskActive = false
+                    endCaptureActivityIfIdle()
+                } else if l.label == "Thinking" || l.label == "Working" || l.label == "Waiting for you" {
+                    taskActive = true
+                    beginCaptureActivity()
+                }
                 let mapped = MenuBarActivity(label: BuddyState(label: l.label), microphoneOpen: microphoneOpen).displayLabel
                 overlay?.model.setLabel(mapped.word, detail: l.detail)
                 events.label(l)
+            }
+        case EventType.mediaCapture:
+            if let c = try? env.payload(MediaCapture.self) {
+                if c.active {
+                    beginCaptureActivity()
+                } else {
+                    taskActive = false
+                    if !microphoneOpen {
+                        captureDemanded = false
+                        stopCaptureIfIdle()
+                    }
+                }
             }
         case EventType.commands:
             if let c = try? env.payload(CommandsEvent.self) {
@@ -588,6 +693,10 @@ public final class ClientSession {
         case EventType.taskUpdated:
             if let t = try? env.payload(TaskUpdated.self) {
                 if t.state == "done", overlay?.model.state != .error { overlay?.model.set(state: .done) }
+                if t.state == "done" || t.state == "stopped" {
+                    taskActive = false
+                    endCaptureActivityIfIdle()
+                }
                 events.task(t)
             }
         case EventType.axQuery:
@@ -819,7 +928,9 @@ public final class ClientSession {
             return
         }
         let ticket = generation
+        let prelimParsed = CommandParser.parse(cmd.line, width: nil, height: nil)
         let mapping = cmd.frame_seq.flatMap { frames[$0] } ?? latest
+            ?? (cmd.frame_seq == nil && prelimParsed?.command?.point != nil ? Self.fallbackMapping(for: cmd, maxEdge: config.capture.maxEdge) : nil)
         let parsed = CommandParser.parse(cmd.line, width: mapping?.shotW, height: mapping?.shotH)
         guard let p = parsed, let command = p.command else {
             var reason = "unparsed"
@@ -914,6 +1025,14 @@ public final class ClientSession {
             obs = .object(o)
         }
         return CommandResult(cmdID: cmd.cmd_id, ok: out.ok, at: out.postedAt ?? clock.now(), error: out.error, observed: obs)
+    }
+
+    static func fallbackMapping(for cmd: WireCommand, maxEdge: Int) -> Mapping? {
+        let displays = Displays.all()
+        let chosen = cmd.target?.display.flatMap { id in displays.first { $0.id == id } }
+            ?? Displays.containing(Displays.pointer)
+            ?? displays.first
+        return chosen.map { Displays.mapping(for: $0, maxEdge: maxEdge) }
     }
 
     func finish(_ cmd: WireCommand, _ out: ExecOutcome) {

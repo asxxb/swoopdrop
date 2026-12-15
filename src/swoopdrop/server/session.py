@@ -173,6 +173,10 @@ class Session:
         self.status = "Listening"
         self.fresh_after = None
         self.capture = None
+        self.capture_idle_s = float(getattr(cfg, "capture_idle_s", 15.0))
+        self._capture_stop_task = None
+        self._capturing_requested = False
+        self._observing = 0
         self.transcription = None
         self.display = 0
         # Set from session.create: the app the client aims input at, if any.
@@ -324,6 +328,8 @@ class Session:
             raise ValueError("invalid timestamp")
         payload = msg[HEADER.size :]
         if kind == 2:
+            self._cancel_capture_stop()
+            self._capturing_requested = True
             if len(payload) % 2:
                 self.audio.clear()
                 raise ValueError("invalid PCM16")
@@ -401,6 +407,8 @@ class Session:
         except Exception as exc:
             self.last_error = f"{type(exc).__name__}: {exc}"[:300]  # local only, for logs and benches
             await self.emit("error", code="audio", message="Cannot transcribe or start task")
+        finally:
+            self._schedule_capture_stop(exclude=asyncio.current_task())
 
     async def receive(self, msg):
         if isinstance(msg, bytes):
@@ -575,6 +583,7 @@ class Session:
                 max_seconds=cfg.max_seconds,
                 max_tokens=cfg.max_tokens,
                 frames_per_turn=cfg.frames_per_turn,
+                first_frame_timeout_s=getattr(cfg, "first_frame_timeout_s", 5.0),
                 app_response_timeout_s=cfg.app_response_timeout_s,
                 coordinate_space=cfg.coordinate_space,
                 language=cfg.stt_language,
@@ -672,18 +681,96 @@ class Session:
             self.user_tasks.add(t.id)
         self.stopped.discard(t.id)
         self.current = t.id
+        self._cancel_capture_stop()
         self.job = asyncio.create_task(self.plan(b, t))
         return self.describe(t)
 
+    def _capture_busy(self, exclude=None) -> bool:
+        job_active = self.job is not None and self.job is not exclude and not self.job.done()
+        stt_active = self.transcription is not None and self.transcription is not exclude and not self.transcription.done()
+        return self.stopping or job_active or stt_active or bool(self.audio) or self._observing > 0
+
+    def _cancel_capture_stop(self) -> None:
+        if self._capture_stop_task is not None:
+            self._capture_stop_task.cancel()
+            self._capture_stop_task = None
+
+    async def request_capture(self, active: bool) -> None:
+        self._cancel_capture_stop()
+        if active:
+            self._capturing_requested = True
+            if self.ws is not None:
+                await self.emit("media.capture", active=True)
+            return
+        self._capturing_requested = False
+        self.ring.clear()
+        self.elements = ElementStore()
+        if self.local and self.capture is not None:
+            self.capture.stop()
+            self.capture = None
+        if self.ws is not None:
+            await self.emit("media.capture", active=False)
+
+    def _schedule_capture_stop(self, exclude=None) -> None:
+        self._cancel_capture_stop()
+        if self._capture_busy(exclude=exclude):
+            return
+        if not self._capturing_requested and self.capture is None and self.ring.newest() is None:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        delay = max(0.0, float(self.capture_idle_s))
+
+        async def _stop_after_grace():
+            try:
+                await asyncio.sleep(delay)
+                if not self._capture_busy():
+                    await self.request_capture(False)
+            except asyncio.CancelledError:
+                pass
+
+        self._capture_stop_task = loop.create_task(_stop_after_grace())
+
+    def _instant_frame(self) -> Frame:
+        chosen = None
+        p = self.request_pointer
+        if p and self.displays:
+            for d in self.displays.values():
+                origin = d.get("origin") or [0, 0]
+                ox, oy = float(origin[0]), float(origin[1])
+                if ox <= p["x"] < ox + float(d["width_pt"]) and oy <= p["y"] < oy + float(d["height_pt"]):
+                    chosen = d
+                    break
+        if chosen is None and self.displays:
+            chosen = self.displays.get(self.display) or next(iter(self.displays.values()))
+        if chosen is not None:
+            w_pt = float(chosen.get("width_pt") or 1280)
+            h_pt = float(chosen.get("height_pt") or 800)
+            scale = float(chosen.get("scale") or 1.0)
+            pw, ph = w_pt * scale, h_pt * scale
+            longest = max(pw, ph, 1.0)
+            k = min(1.0, float(self.cfg.max_edge) / longest)
+            w, h = max(1, round(pw * k)), max(1, round(ph * k))
+            did = int(chosen.get("id", self.display or 0))
+        else:
+            w, h, did = 1280, 800, int(self.display or 0)
+        return Frame(b"", w, h, self.clock.now(), seq=0, meta={"display": did})
+
     async def fresh(self):
         if self.fresh_after is not None:
-            if not await self.ring.wait_for(lambda f: f.t > self.fresh_after, 5):
+            timeout = float(getattr(self.cfg, "first_frame_timeout_s", 5.0))
+            if not await self.ring.wait_for(lambda f: f.t > self.fresh_after, timeout):
+                if self.ring.newest() is None:
+                    raise RuntimeError("no frames captured (Screen Recording permission?)")
                 raise ValueError("waiting for a fresh frame")
             self.fresh_after = None
 
     async def plan(self, b, t):
         try:
             await self.publish_tasks()
+            await self.request_capture(True)
             await self.label("Thinking")
             async with asyncio.timeout(self.cfg.max_seconds):
                 await self.fresh()
@@ -727,6 +814,7 @@ class Session:
         self.current = None
         await self.publish_tasks()
         await self.label("Listening")
+        self._schedule_capture_stop(exclude=asyncio.current_task())
 
     async def task_crashed(self, t, exc: Exception) -> None:
         """An unexpected exception ended the task: name it instead of a bare "Task failed"."""
@@ -770,14 +858,11 @@ class Session:
         client acknowledgements as a model's lines; no model is called."""
         try:
             async with asyncio.timeout(self.cfg.max_seconds):
-                await self.fresh()
-                frame = self.ring.newest() or await self.ring.wait_first()
-                if frame is None:
-                    raise instant.InstantError("No screen frame yet: Swoopdrop needs Screen Recording to act.")
+                frame = self.ring.newest() or self._instant_frame()
                 lines = instant.plan(intent, frame.width, frame.height, self.pointer_px(frame))
                 b = self.brain(decider=decider, model=NoModel())
                 await self.publish_tasks()
-                await b.raw(lines)
+                await b.raw(lines, frame=frame)
             failed = [m for m in b.timings if m.extra.get("error") or m.extra.get("verdict") == "deny"]
             self.tasks.note("instant: " + "; ".join(b.confirmed), t.id)
             if failed or len(b.timings) < len(lines):
@@ -810,6 +895,7 @@ class Session:
         self.current = None
         await self.publish_tasks()
         await self.label("Listening")
+        self._schedule_capture_stop(exclude=asyncio.current_task())
 
     async def ax_query(self):
         """Actionable elements of the session's target app (only that app when
@@ -863,8 +949,10 @@ class Session:
         async def run():
             result = []
             try:
-                await self.fresh()
-                result = await self.brain().raw(["type " + quote(text)])
+                if self.ring.newest() is not None:
+                    await self.fresh()
+                frame = self.ring.newest() or self._instant_frame()
+                result = await self.brain().raw(["type " + quote(text)], frame=frame)
                 return result
             finally:
                 if not (result and result[-1].endswith(" (ok)")):
@@ -893,9 +981,12 @@ class Session:
         if notify:
             await self.label("Paused")
             await self.publish_tasks()
+        self._schedule_capture_stop(exclude=asyncio.current_task())
 
     async def close(self):
         async with AsyncExitStack() as cleanup:
+            cleanup.callback(self._cancel_capture_stop)
+            cleanup.callback(self.ring.clear)
             if self.telemetry:
                 cleanup.callback(self.telemetry.close)
             cleanup.callback(self.tasks.close)
@@ -906,84 +997,96 @@ class Session:
     async def call(self, op, **args):
         if self.local and op == "run_task":
             self.validate_mode(args.get("mode") or self.mode)
-        if self.local and op in ("observe", "run_task", "act", "decide") and not self.capture:
-            from ..capture.backends import make_backend
-            from ..capture.capturer import Capturer
-            from ..capture.displays import pick_display
-            from ..capture.gate import ChangeGate
+        tracks_capture = op in ("observe", "run_task", "act", "decide")
+        if tracks_capture:
+            self._observing += 1
+            self._cancel_capture_stop()
+        try:
+            if self.local and tracks_capture and not self.capture:
+                from ..capture.backends import make_backend
+                from ..capture.capturer import Capturer
+                from ..capture.displays import pick_display
+                from ..capture.gate import ChangeGate
 
-            self.capture = Capturer(
-                make_backend("auto", self.cfg.exclude_bundle_ids),
-                pick_display(self.cfg.display),
-                self.clock,
-                self.ring,
-                fps=self.cfg.fps,
-                max_edge=self.cfg.max_edge,
-                jpeg_quality=self.cfg.jpeg_quality,
-                gate=ChangeGate(self.cfg.change_threshold, self.cfg.heartbeat_s),
-            ).start()
-        if self.local and op in ("act", "decide") and not await self.ring.wait_first():
-            raise ValueError("no screen frame")
-        match op:
-            case "observe":
-                if not await self.ring.wait_first():
-                    raise ValueError("no screen frame")
-                f = self.ring.newest()
-                return dict(
-                    jpeg=f.b64(),
-                    seq=f.seq,
-                    label=self.status,
-                    mode=self.mode,
-                    tasks=await self.call("tasks"),
-                )
-            case "tasks":
-                return [self.describe(t) for t in self.tasks.list()]
-            case "task_status":
-                return self.describe(self.tasks.get(args["id"]))
-            case "set_mode":
-                self.idle()
-                self.validate_mode(args["mode"])
-                self.mode = args["mode"]
-                return dict(mode=self.mode)
-            case "stop":
-                await self.stop()
-                return dict(stopped=True)
-            case "run_task":
-                args.pop("user", None)
-                return await self.start(**args, user=False)  # programmatic caller, not the interactive user
-            case "act":
-                self.idle()
-                self.validate_mode(self.mode)
-
-                async def act():
-                    await self.fresh()
-                    return await self.brain().raw(args["lines"])
-
-                self.job = asyncio.create_task(act())
-                try:
-                    return await self.job
-                except asyncio.CancelledError:
-                    if asyncio.current_task().cancelling():
-                        raise
-                    raise ValueError("interrupted") from None
-                finally:
-                    await self.label("Listening")
-            case "decide":
-                # The newest frames go to the decider's model: the menu bar
-                # shows Thinking meanwhile, not idle (#108). A running task
-                # keeps its own label.
-                before = self.status
-                thinking = before == "Listening"
-                if thinking:
-                    await self.label("Thinking")
-                try:
-                    answers = await get_decider(self.cfg.decider, self.cfg).decide(
-                        [Question(**q) for q in args["questions"]],
-                        images=self.ring.latest(),
+                self.capture = Capturer(
+                    make_backend("auto", self.cfg.exclude_bundle_ids),
+                    pick_display(self.cfg.display),
+                    self.clock,
+                    self.ring,
+                    fps=self.cfg.fps,
+                    max_edge=self.cfg.max_edge,
+                    jpeg_quality=self.cfg.jpeg_quality,
+                    gate=ChangeGate(self.cfg.change_threshold, self.cfg.heartbeat_s),
+                ).start()
+            elif not self.local and op in ("observe", "act", "decide"):
+                await self.request_capture(True)
+            timeout = float(getattr(self.cfg, "first_frame_timeout_s", 5.0))
+            if op in ("act", "decide") and not await self.ring.wait_first(timeout=timeout):
+                raise ValueError("no screen frame")
+            match op:
+                case "observe":
+                    if not await self.ring.wait_first(timeout=timeout):
+                        raise ValueError("no screen frame")
+                    f = self.ring.newest()
+                    return dict(
+                        jpeg=f.b64(),
+                        seq=f.seq,
+                        label=self.status,
+                        mode=self.mode,
+                        tasks=await self.call("tasks"),
                     )
-                finally:
-                    if thinking and self.status == "Thinking":
-                        await self.label(before)
-                return [asdict(a) for a in answers]
-            case _:
-                raise ValueError("unknown operation")
+                case "tasks":
+                    return [self.describe(t) for t in self.tasks.list()]
+                case "task_status":
+                    return self.describe(self.tasks.get(args["id"]))
+                case "set_mode":
+                    self.idle()
+                    self.validate_mode(args["mode"])
+                    self.mode = args["mode"]
+                    return dict(mode=self.mode)
+                case "stop":
+                    await self.stop()
+                    return dict(stopped=True)
+                case "run_task":
+                    args.pop("user", None)
+                    return await self.start(**args, user=False)  # programmatic caller, not the interactive user
+                case "act":
+                    self.idle()
+                    self.validate_mode(self.mode)
+
+                    async def act():
+                        await self.fresh()
+                        return await self.brain().raw(args["lines"])
+
+                    self.job = asyncio.create_task(act())
+                    try:
+                        return await self.job
+                    except asyncio.CancelledError:
+                        if asyncio.current_task().cancelling():
+                            raise
+                        raise ValueError("interrupted") from None
+                    finally:
+                        await self.label("Listening")
+                case "decide":
+                    # The newest frames go to the decider's model: the menu bar
+                    # shows Thinking meanwhile, not idle (#108). A running task
+                    # keeps its own label.
+                    before = self.status
+                    thinking = before == "Listening"
+                    if thinking:
+                        await self.label("Thinking")
+                    try:
+                        answers = await get_decider(self.cfg.decider, self.cfg).decide(
+                            [Question(**q) for q in args["questions"]],
+                            images=self.ring.latest(),
+                        )
+                    finally:
+                        if thinking and self.status == "Thinking":
+                            await self.label(before)
+                    return [asdict(a) for a in answers]
+                case _:
+                    raise ValueError("unknown operation")
+        finally:
+            if tracks_capture:
+                self._observing -= 1
+                self._schedule_capture_stop()
