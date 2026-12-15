@@ -28,14 +28,13 @@ on one side and not here fails the tests.
 |---|---|
 | Python brain | `tests/test_protocol_spec.py`: the events the brain receives and emits match the spec, emitted keyword fields are known, every frame of a fake dry-run session validates, the media header and modes match |
 | Swift client | `tests/test_protocol_spec.py` reads `Protocol.swift` (events, fields, JSON types, what may be null); `ProtocolSpecTests.swift` decodes every example into the Swift types |
-| Rust clients | `clients/core/tests/spec.rs`: events, media header, modes, client payload keys, brain examples parse |
 
-`make test-protocol` runs all three.
+`make test-protocol` runs both.
 
 ## Changing the protocol
 
 1. Edit the schema first, with an example for any new payload.
-2. Update the brain, the Swift client and `clients/core/src/protocol.rs`.
+2. Update the brain and the Swift client.
 3. `make test-protocol`. A new optional field keeps v1; removing or renaming a
    field, or changing what a field means, needs v2 at a new path.
 

@@ -25,23 +25,19 @@ Keep Win32 calls behind platform checks. Test event encoding with a fake dispatc
 ## The merge gate: `make ci`
 
 Nothing merges unless `make ci` passes. CI runs the same targets, one job per
-part, on every pull request (macOS and Linux; Windows runs the same pytest and
-cargo commands). It stops at the first problem:
+part, on every pull request (macOS and Linux). It stops at the first problem:
 
 | Part | Target | What it checks |
 | --- | --- | --- |
-| Lint | `make ci-lint` | `ruff check`, `ruff format --check`, `cargo fmt --check`; mypy prints its error count (report only for now) |
+| Lint | `make ci-lint` | `ruff check`, `ruff format --check`; mypy prints its error count (report only for now) |
 | Schema | `make ci-schema` | the protocol schema is valid, its examples validate, the brain's frames match it |
 | Python | `make ci-python` | every test, with line coverage at or above the floor in the Makefile (macOS) |
-| Rust | `make ci-rust` | `cargo clippy -D warnings` (also for the Windows backends), every client test |
 | Swift | `make ci-swift` | `swift build` and `swift test` (macOS only) |
-| Security | `make ci-security` | gitleaks on the full history; pip-audit on every pin and lock; cargo-deny (advisories, licenses, crates.io only); actionlint, zizmor and the workflow policy; the leak scan |
+| Security | `make ci-security` | gitleaks on the full history; pip-audit on every pin and lock; actionlint, zizmor and the workflow policy; the leak scan |
 
-`make fmt` formats Python and Rust and applies the safe lint fixes. The tools
+`make fmt` formats Python and applies the safe lint fixes. The tools
 are pinned and checksum-verified into `.tools/` by `scripts/ci/tools.sh`
-(`make tools`); Rust is the pinned toolchain from rustup (`rustup toolchain
-install 1.98.1 --component clippy,rustfmt` and `rustup target add
-x86_64-pc-windows-msvc --toolchain 1.98.1`).
+(`make tools`).
 
 Workflow policy (checked by `make ci-workflows`): no `pull_request_target`,
 every action pinned by full commit SHA, a read-only token by default, a
@@ -69,14 +65,6 @@ issue, never the whole job.
 ## Adding a decider
 
 Implement `decide/base.py`'s `Decider` protocol in `decide/<name>.py` with `create(spec_rest, config)`, register it in `decide/__init__.py`, and test it with a mocked transport.
-
-## Windows and Linux clients
-
-The Windows and Linux clients are Rust, in `clients/` (shared core plus one
-crate per OS); every test runs on any OS with fake backends:
-`make test-clients`. The wire protocol is `protocol/swoopdrop-protocol.v1.json`;
-change it first, then the brain and the clients (`make test-protocol`). Layout,
-technology choice and the first tasks per OS: `clients/MONOREPO.md`.
 
 ## Style
 

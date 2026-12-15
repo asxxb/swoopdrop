@@ -1,7 +1,7 @@
 # The merge gate. Every pull request and every push to main runs the same
 # checks as `make ci` (CONTRIBUTING.md), one job per part, so each job name is
-# a short, stable required check: lint, schema, python-*, rust-*, linux-e2e,
-# swift, install, gitleaks, audit, workflows, leak-scan, dependency-review.
+# a short, stable required check: lint, schema, python-*, swift, install,
+# gitleaks, audit, workflows, leak-scan, dependency-review.
 # Read-only token, no secrets, no pull_request_target, actions pinned by commit.
 name: CI
 
@@ -19,9 +19,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  RUST_TOOLCHAIN: "1.98.1"
   PYTHONDONTWRITEBYTECODE: "1"
-  CARGO_TERM_COLOR: never
 
 jobs:
   lint:
@@ -35,9 +33,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
-      - name: Rust toolchain (pinned)
-        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt --no-self-update
-      - name: ruff, ruff format, cargo fmt; mypy count (report only)
+      - name: ruff, ruff format; mypy count (report only)
         run: make ci-lint
 
   schema:
@@ -82,81 +78,6 @@ jobs:
         run: |
           python -m pip install --disable-pip-version-check -e ".[dev]"
           python -m pytest -p no:cacheprovider
-
-  rust:
-    name: rust-${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: macos, os: macos-latest }
-          - { name: ubuntu, os: ubuntu-latest }
-          - { name: windows, os: windows-latest }
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
-        with:
-          python-version: "3.12"
-      - name: Rust toolchain (pinned)
-        run: |
-          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy --no-self-update
-          rustup target add x86_64-pc-windows-msvc --toolchain "$RUST_TOOLCHAIN"
-      - name: Clippy (warnings are errors) and every client test, end to end with the real brain
-        if: runner.os != 'Windows'
-        run: make ci-rust
-      - name: Clippy and client tests (Windows)
-        if: runner.os == 'Windows'
-        run: |
-          python -m pip install --disable-pip-version-check -e ".[dev]"
-          SWOOPDROP_PYTHON="$(python -c 'import sys; print(sys.executable)')"
-          export SWOOPDROP_PYTHON
-          rustup run "$RUST_TOOLCHAIN" cargo clippy --locked --manifest-path clients/Cargo.toml --workspace --all-targets -- -D warnings
-          rustup run "$RUST_TOOLCHAIN" cargo test --locked --manifest-path clients/Cargo.toml
-      - name: Windows end to end on the runner's desktop (fixture app, UI Automation, capture, hooks)
-        if: runner.os == 'Windows'
-        env:
-          SWOOPDROP_WINDOWS_E2E: "1"
-        run: rustup run "$RUST_TOOLCHAIN" cargo test --locked --manifest-path clients/Cargo.toml -p swoopdrop-windows --test e2e_windows -- --test-threads=1 --nocapture
-
-  # The Linux client's real backends against a virtual display, and the
-  # AppImage build (never uploaded). Linux only, so no make target.
-  linux-e2e:
-    name: linux-e2e
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
-        with:
-          python-version: "3.12"
-      - name: System packages (virtual display, accessibility bus, GTK, PipeWire headers)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb at-spi2-core dbus dbus-x11 \
-            python3-gi gir1.2-gtk-3.0 libpipewire-0.3-dev clang
-      - name: Install the brain for the client run
-        run: |
-          python -m pip install --disable-pip-version-check -e ".[dev]"
-          echo "SWOOPDROP_PYTHON=$(python -c 'import sys; print(sys.executable)')" >> "$GITHUB_ENV"
-      - name: Rust toolchain (pinned)
-        run: |
-          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
-          rustup default "$RUST_TOOLCHAIN"
-      - name: Real X11 and AT-SPI backends against Xvfb and two GTK windows
-        run: clients/linux/scripts/e2e.sh
-      - name: Wayland capture build (PipeWire)
-        run: cargo build --locked --manifest-path clients/Cargo.toml -p swoopdrop-linux --features pipewire
-      - name: AppImage with the bundled brain (built, never uploaded)
-        run: clients/linux/packaging/build-appimage.sh
 
   swift:
     name: swift
@@ -217,7 +138,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
-      - name: pip-audit on every pin and lock; cargo-deny (advisories, licenses, crates.io only)
+      - name: pip-audit on every pin and lock
         run: make ci-deps
 
   workflows:
@@ -263,26 +184,3 @@ jobs:
           fail-on-severity: high
           allow-licenses: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, MPL-2.0, PSF-2.0, Python-2.0, Unicode-3.0, Unlicense, 0BSD, Zlib, CC0-1.0, IJG
           comment-summary-in-pr: never
-
-  # Build only, never published: needs the standalone Python archive and its
-  # SHA-256 as repository variables (SWOOPDROP_PY_URL, SWOOPDROP_PY_SHA256).
-  msi:
-    name: msi
-    runs-on: windows-latest
-    timeout-minutes: 30
-    if: vars.SWOOPDROP_PY_URL != '' && vars.SWOOPDROP_PY_SHA256 != ''
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Rust toolchain (pinned)
-        shell: bash
-        run: |
-          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
-          rustup default "$RUST_TOOLCHAIN"
-      - name: Build the MSI
-        shell: pwsh
-        env:
-          PY_URL: ${{ vars.SWOOPDROP_PY_URL }}
-          PY_SHA256: ${{ vars.SWOOPDROP_PY_SHA256 }}
-        run: clients/windows/packaging/build-msi.ps1 -PythonUrl "$env:PY_URL" -PythonSha256 "$env:PY_SHA256"

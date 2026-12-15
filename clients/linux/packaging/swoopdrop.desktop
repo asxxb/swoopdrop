@@ -1,8 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Swoopdrop
-Comment=Open-source computer-use agent: full screen by default, Private mode for one app
-Exec=swoopdrop
-Icon=swoopdrop
-Terminal=true
-Categories=Utility;

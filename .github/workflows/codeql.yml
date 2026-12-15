@@ -1,7 +1,7 @@
 # CodeQL on every pull request, every push to main and weekly, for every
-# language here that CodeQL reads: Python, Rust, Swift and the workflows
+# language here that CodeQL reads: Python, Swift and the workflows
 # themselves. Results go to code scanning. Required checks: codeql-python,
-# codeql-rust, codeql-swift, codeql-actions.
+# codeql-swift, codeql-actions.
 name: CodeQL
 
 on:
@@ -32,7 +32,6 @@ jobs:
       matrix:
         include:
           - { language: python, os: ubuntu-latest, build-mode: none }
-          - { language: rust, os: ubuntu-latest, build-mode: none }
           - { language: actions, os: ubuntu-latest, build-mode: none }
           - { language: swift, os: macos-latest, build-mode: manual }
     steps:
