@@ -51,12 +51,13 @@ struct OverlayRootView: View {
 
     var body: some View {
         let pose = model.pose
+        let t = model.effectTime
         let tip = local(pose.tip)
         let center = CGPoint(x: tip.x + Theme.Buddy.tipToCenter.width, y: tip.y + Theme.Buddy.tipToCenter.height)
         let onThisScreen = CGRect(origin: .zero, size: size).insetBy(dx: -60, dy: -60).contains(tip)
         ZStack(alignment: .topLeading) {
             Color.clear
-            if !model.ink.isEmpty { InkLayer(inks: model.ink, origin: origin, time: pose.time) }
+            if !model.ink.isEmpty { InkLayer(inks: model.ink, origin: origin, time: t) }
             if !pose.trail.isEmpty && !Theme.Motion.reduce {
                 Canvas { ctx, _ in
                     for d in pose.trail {
@@ -68,7 +69,7 @@ struct OverlayRootView: View {
                 .allowsHitTesting(false)
             }
             if let r = model.ripple {
-                let k = max(0, (pose.time - r.time) / 0.6)
+                let k = max(0, (t - r.time) / 0.6)
                 Circle().stroke(Theme.Palette.canopy, lineWidth: 2)
                     .frame(width: 26, height: 26)
                     .scaleEffect(0.4 + 1.2 * k)
@@ -77,8 +78,8 @@ struct OverlayRootView: View {
                     .allowsHitTesting(false)
             }
             if model.visible && onThisScreen {
-                BuddyView(state: model.state, micLevel: model.micLevel, time: pose.time, breath: pose.breath,
-                          burst: model.burstStart.map { pose.time - $0 })
+                BuddyView(state: model.state, micLevel: model.micLevel, time: t,
+                          burst: model.burstStart.map { t - $0 })
                     .scaleEffect(pose.scale, anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
                     .rotationEffect(.degrees(pose.tilt), anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
                     .position(x: tip.x - 3 + 14 + pose.shake, y: tip.y - 3 + 14)
@@ -88,13 +89,13 @@ struct OverlayRootView: View {
                     let w: CGFloat = 264, h: CGFloat = 140
                     // Tail tip sits 16 pt from the body centre (bubble edge 24 pt).
                     let x = flip ? center.x - 16 - w / 2 : center.x + 16 + w / 2
-                    SpeechBubble(bubble: b, time: pose.time, tailOnLeft: !flip)
+                    SpeechBubble(bubble: b, time: t, tailOnLeft: !flip)
                         .frame(width: w, height: h, alignment: flip ? .trailing : .leading)
                         .position(x: x, y: center.y)
                         .allowsHitTesting(false)
                 }
                 // Pill: centred on the body centre, its centre 22 pt + half height below it.
-                PillContent(model: model, time: pose.time)
+                PillContent(model: model, time: t)
                     .background(GeometryReader { g in
                         Color.clear.preference(key: PillFrameKey.self, value: g.frame(in: .named("overlay")))
                     })
@@ -201,7 +202,7 @@ struct PillContent: View {
     }
 }
 
-/// Owns the overlay windows and steps the model at 60 Hz.
+/// Owns the overlay windows and steps the model at 60 Hz when animating.
 public final class OverlayController {
     public let model: BuddyModel
     /// The drawing layer: shapes, ink and the answer card (DrawOverlay.swift).
@@ -209,18 +210,22 @@ public final class OverlayController {
     var panels: [OverlayPanel] = []
     var timer: Timer?
     var observer: NSObjectProtocol?
+    var shown = false
+    var stepping = false
+
+    public var isTimerRunning: Bool { timer != nil }
 
     public init(model: BuddyModel = BuddyModel()) {
         self.model = model
+        self.model.onNeedStep = { [weak self] in self?.ensureTimerIfNeeded() }
+        self.drawing.store.onNeedStep = { [weak self] in self?.ensureTimerIfNeeded() }
     }
 
     public func show() {
+        shown = true
         drawing.show()
         rebuild()
-        timer?.invalidate()
-        let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.step() }
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
+        stopTimer()
         if observer == nil {
             observer = NotificationCenter.default.addObserver(
                 forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
@@ -229,14 +234,37 @@ public final class OverlayController {
                 self?.rebuild()
             }
         }
+        ensureTimerIfNeeded()
     }
 
     public func hide() {
-        timer?.invalidate()
-        timer = nil
+        shown = false
+        stopTimer()
         panels.forEach { $0.orderOut(nil) }
         OwnWindows.setTakingClicks([])
         drawing.hide()
+    }
+
+    func ensureTimerIfNeeded() {
+        guard shown else { return }
+        if model.isAnimating || drawing.isAnimating {
+            guard timer == nil else { return }
+            let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.step() }
+            RunLoop.main.add(t, forMode: .common)
+            timer = t
+        } else if timer == nil, !stepping {
+            step()
+        }
+    }
+
+    func stopTimer() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    func setActiveForTesting(_ on: Bool) {
+        shown = on
+        if on { ensureTimerIfNeeded() } else { stopTimer() }
     }
 
     /// Let the model see Swoopdrop: include the overlay in screen capture.
@@ -270,9 +298,11 @@ public final class OverlayController {
     }
 
     func step() {
+        stepping = true
+        defer { stepping = false }
         let pointer = Displays.pointer
         model.advance(pointer: pointer)
-        drawing.step(pointer: pointer, now: model.pose.time)
+        drawing.step(pointer: pointer, now: model.clockTime)
         // Clicks pass through except over a pill.
         let pill = model.pillRect?.insetBy(dx: -2, dy: -2)
         // The pill takes clicks once the pointer reaches it, so drive mode
@@ -281,6 +311,9 @@ public final class OverlayController {
         let overPill = pill?.contains(pointer) ?? false
         for p in panels where p.ignoresMouseEvents == overPill {
             p.ignoresMouseEvents = !overPill
+        }
+        if !model.isAnimating && !drawing.isAnimating {
+            stopTimer()
         }
     }
 }

@@ -16,10 +16,12 @@ public final class DrawingStore: ObservableObject {
     var elements: [String: AXNode] = [:]
     /// What the brain should hear: cleared, dismissed, moved, paused.
     public var onEvent: ((DrawEvent) -> Void)?
+    var onNeedStep: (() -> Void)?
 
     public init() {}
 
     public var items: [DrawItem] { board.items }
+    public var isAnimating: Bool { !board.items.isEmpty || !lastMoved.isEmpty }
 
     /// Add a drawing. Throws `draw_limit` (too many kept or on screen) or `draw_paused`.
     public func add(_ item: DrawItem, element: AXNode? = nil) throws {
@@ -28,6 +30,7 @@ public final class DrawingStore: ObservableObject {
         for id in evicted { forget(id) }
         if let element { elements[item.id] = element }
         now = BuddyModel.now
+        onNeedStep?()
     }
 
     func forget(_ id: String) {
@@ -42,6 +45,7 @@ public final class DrawingStore: ObservableObject {
     public func erase(name: String) -> Bool {
         guard let it = board.erase(name: name) else { return false }
         forget(it.id)
+        onNeedStep?()
         return true
     }
 
@@ -50,6 +54,7 @@ public final class DrawingStore: ObservableObject {
     public func erase(touching r: CGRect) -> Int {
         let gone = board.erase(touching: r)
         gone.forEach { forget($0.id) }
+        if !gone.isEmpty { onNeedStep?() }
         return gone.count
     }
 
@@ -62,6 +67,7 @@ public final class DrawingStore: ObservableObject {
         lastMoved.removeAll()
         hover = nil
         if byUser { onEvent?(DrawEvent(kind: .cleared, ids: names, byUser: true)) }
+        onNeedStep?()
     }
 
     /// A click on a drawing, its close button or "Erase this drawing".
@@ -69,6 +75,7 @@ public final class DrawingStore: ObservableObject {
         guard let it = board.dismiss(id: id) else { return }
         forget(id)
         onEvent?(DrawEvent(kind: .dismissed, ids: it.name.map { [$0] } ?? [], byUser: byUser))
+        onNeedStep?()
     }
 
     /// "Erase drawings in this window", or the window closed.
@@ -77,6 +84,7 @@ public final class DrawingStore: ObservableObject {
         guard !gone.isEmpty else { return }
         gone.forEach { forget($0.id) }
         onEvent?(DrawEvent(kind: .dismissed, ids: gone.compactMap(\.name), byUser: byUser))
+        onNeedStep?()
     }
 
     public func setPaused(_ on: Bool) {
@@ -94,12 +102,15 @@ public final class DrawingStore: ObservableObject {
 
     /// Move a window's drawings with it (dx, dy in points).
     func move(window: UInt32, dx: Double, dy: Double, at t: Double = BuddyModel.now) {
-        for id in board.move(window: window, dx: dx, dy: dy) { lastMoved[id] = t }
+        let moved = board.move(window: window, dx: dx, dy: dy)
+        for id in moved { lastMoved[id] = t }
+        if !moved.isEmpty { onNeedStep?() }
     }
 
     func setPlace(id: String, _ place: DrawPlacement, at t: Double = BuddyModel.now) {
         board.setPlace(id: id, place)
         lastMoved[id] = t
+        onNeedStep?()
     }
 
     /// Tell the brain about drawings that moved and have now settled: one
@@ -251,6 +262,7 @@ public final class DrawOverlayController {
     var elementFrames: [String: CGRect] = [:]
     var tracking = false
     let trackQueue = DispatchQueue(label: "swoopdrop.draw.track")
+    var isAnimating: Bool { store.isAnimating || tracking }
 
     /// Frames sent to the model include the drawings (default on).
     public private(set) var visibleToModel = true

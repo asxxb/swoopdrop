@@ -627,6 +627,73 @@ import Testing
         #expect(b.expired(at: 20))
     }
 
+    @Test func buddyModelIsAnimatingTracksActiveStatesAndSettles() {
+        let m = BuddyModel()
+        let p = Displays.pointer
+        var t = BuddyModel.now
+        #expect(!m.isAnimating(at: t))
+
+        m.fly(to: CGPoint(x: p.x + 200, y: p.y + 200))
+        #expect(m.isAnimating(at: t))
+        // Step forward monotonically until flight lands, ripple fades, and spring settles.
+        for _ in 0..<80 {
+            t += 0.05
+            m.advance(pointer: p, now: t)
+        }
+        #expect(!m.isAnimating(at: t))
+
+        m.requestConfirm(id: "c1", summary: "Run", countdown: 3)
+        #expect(m.isAnimating(at: t))
+        m.answerConfirm(false)
+        t += 0.05
+        m.advance(pointer: p, now: t)
+        #expect(!m.isAnimating(at: t))
+    }
+
+    @MainActor @Test func overlayControllerStartsAndStopsTimerAroundAnimation() {
+        let overlay = OverlayController()
+        overlay.setActiveForTesting(true)
+        defer { overlay.hide() }
+        #expect(!overlay.isTimerRunning)
+
+        overlay.model.clickRipple(at: .zero, time: BuddyModel.now - 1.0)
+        #expect(overlay.isTimerRunning)
+
+        overlay.step()
+        #expect(!overlay.isTimerRunning)
+
+        overlay.model.fly(to: CGPoint(x: 500, y: 500))
+        #expect(overlay.isTimerRunning)
+        overlay.model.followPointer = false
+        var t = BuddyModel.now
+        for _ in 0..<60 {
+            t += 0.05
+            overlay.model.advance(pointer: Displays.pointer, now: t)
+        }
+        overlay.step()
+        #expect(!overlay.isTimerRunning)
+    }
+
+    @Test func buddyModelDoesNotPublishUnchangedIdleState() {
+        let m = BuddyModel()
+        let p = Displays.pointer
+        var t = BuddyModel.now
+        m.advance(pointer: p, now: t)
+
+        var publishes = 0
+        let cancellable = m.objectWillChange.sink { _ in publishes += 1 }
+        defer { cancellable.cancel() }
+
+        for _ in 0..<20 {
+            t += 0.05
+            m.advance(pointer: p, now: t)
+        }
+        #expect(publishes == 0)
+
+        m.set(state: .idle, text: "")
+        #expect(publishes == 0)
+    }
+
     @Test func keyboardLayoutResolvesNamedKeysToFixedCodes() {
         #expect(KeyboardLayout.shared.resolve("return") == 36)
         #expect(KeyboardLayout.shared.resolve("escape") == 53)
