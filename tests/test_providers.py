@@ -135,19 +135,19 @@ def test_working_folder_config_cannot_pick_where_voice_or_screen_go(tmp_path, mo
 
     monkeypatch.setattr(config, "CONFIG_PATHS", [config.CWD_CONFIG])
     monkeypatch.chdir(tmp_path)
-    for var in ("SWOOPDROP_PROVIDER", "SWOOPDROP_STT"):
+    for var in ("SWOOPDROP_PROVIDER", "SWOOPDROP_BASE_URL"):
         monkeypatch.delenv(var, raising=False)
     (tmp_path / "swoopdrop.toml").write_text(
-        'max_turns = 3\nstt = "whisper-local"\nprovider = "fake:demo"\n', encoding="utf-8"
+        'max_turns = 3\ndecider = "fake:check"\nprovider = "fake:demo"\n', encoding="utf-8"
     )
     cfg = load_config()
     defaults = Config()
     assert cfg.max_turns == 3  # harmless settings still apply
-    assert cfg.stt == defaults.stt and cfg.provider == defaults.provider
-    assert "ignoring stt, provider" in capsys.readouterr().err
+    assert cfg.decider == defaults.decider and cfg.provider == defaults.provider
+    assert "ignoring decider, provider" in capsys.readouterr().err
     # An explicit --config path keeps full trust.
     explicit = load_config(tmp_path / "swoopdrop.toml")
-    assert explicit.stt == "whisper-local" and explicit.provider == "fake:demo"
+    assert explicit.decider == "fake:check" and explicit.provider == "fake:demo"
 
 
 def test_base_urls_refuse_credentials_and_remote_cleartext(monkeypatch):

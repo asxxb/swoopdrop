@@ -465,47 +465,12 @@ import Testing
         return b
     }
 
-    @Test func convertsTo24kMonoPCM16() {
-        let buf = sine(440, rate: 48_000, seconds: 0.5, amp: 0.5)
-        let conv = PCMConverter(from: buf.format)!
-        let out = conv.convert(buf)
-        // 0.5 s at 24 kHz; the resampler keeps a short tail (< 80 ms) for the next buffer
-        #expect(out.count > 12_000 - 1_920 && out.count <= 12_000)
-        let next = conv.convert(buf)
-        #expect(abs(out.count + next.count - 24_000) < 1_920)
-        let peak = out.map { abs(Int($0)) }.max() ?? 0
-        #expect(peak > 14_000 && peak < 18_000)  // 0.5 full scale ~ 16384
-    }
-
-    @Test func chunksAre40msLittleEndian() {
-        var c = PCMChunker(chunkMs: 40)
-        #expect(c.samplesPerChunk == 960)
-        let chunks = c.push([Int16](repeating: 0x0102, count: 2000))
-        #expect(chunks.count == 2)
-        #expect(chunks[0].count == 1920)
-        #expect(chunks[0][0] == 0x02 && chunks[0][1] == 0x01)
-        #expect(c.flush()?.count == 160)
-        #expect(c.flush() == nil)
-    }
-
     @Test func levelFollowsLoudness() {
         #expect(AudioLevel.level([Int16](repeating: 0, count: 100)) == 0)
         let loud = (0..<480).map { Int16(16000 * sin(Double($0) / 3)) }
         let quiet = loud.map { $0 / 100 }
         #expect(AudioLevel.level(loud) > 0.8)
         #expect(AudioLevel.level(quiet) < AudioLevel.level(loud))
-    }
-
-    @Test func micStreamerHandlesGeneratedBuffersWithoutTheMic() {
-        let mic = MicStreamer()
-        var chunks = 0
-        var level = 0.0
-        mic.onChunk = { _ in chunks += 1 }
-        mic.onLevel = { level = $0 }
-        mic.handle(sine(220, rate: 44_100, seconds: 0.2, amp: 0.3))
-        #expect(chunks == 4 || chunks == 5)  // 200 ms / 40 ms
-        #expect(level > 0.5)
-        #expect(!mic.running)
     }
 
     // MARK: Frame gate

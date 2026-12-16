@@ -4,75 +4,6 @@ import Combine
 import Foundation
 import Speech
 
-/// Converts any PCM buffer to 24 kHz mono 16-bit little-endian samples.
-public final class PCMConverter {
-    public static let outputFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 24_000, channels: 1, interleaved: true)!
-    let converter: AVAudioConverter
-
-    public init?(from input: AVAudioFormat) {
-        guard let c = AVAudioConverter(from: input, to: Self.outputFormat) else { return nil }
-        converter = c
-    }
-
-    public func convert(_ buffer: AVAudioPCMBuffer) -> [Int16] {
-        let ratio = Self.outputFormat.sampleRate / buffer.format.sampleRate
-        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio + 32)
-        guard let out = AVAudioPCMBuffer(pcmFormat: Self.outputFormat, frameCapacity: capacity) else { return [] }
-        var fed = false
-        var err: NSError?
-        converter.convert(to: out, error: &err) { _, status in
-            if fed {
-                status.pointee = .noDataNow
-                return nil
-            }
-            fed = true
-            status.pointee = .haveData
-            return buffer
-        }
-        guard err == nil, let p = out.int16ChannelData else { return [] }
-        return Array(UnsafeBufferPointer(start: p[0], count: Int(out.frameLength)))
-    }
-}
-
-/// Collects samples and emits fixed-size chunks (default 40 ms at 24 kHz).
-public struct PCMChunker {
-    public let samplesPerChunk: Int
-    var pending: [Int16] = []
-
-    public init(chunkMs: Int = 40, sampleRate: Int = 24_000) {
-        precondition((20...40).contains(chunkMs), "chunks are 20-40 ms")
-        samplesPerChunk = sampleRate * chunkMs / 1000
-    }
-
-    /// Little-endian PCM16 chunks ready to send.
-    public mutating func push(_ samples: [Int16]) -> [Data] {
-        pending += samples
-        var out: [Data] = []
-        while pending.count >= samplesPerChunk {
-            let chunk = pending.prefix(samplesPerChunk)
-            pending.removeFirst(samplesPerChunk)
-            out.append(Self.littleEndian(Array(chunk)))
-        }
-        return out
-    }
-
-    public mutating func flush() -> Data? {
-        guard !pending.isEmpty else { return nil }
-        defer { pending.removeAll() }
-        return Self.littleEndian(pending)
-    }
-
-    public static func littleEndian(_ s: [Int16]) -> Data {
-        var d = Data(capacity: s.count * 2)
-        for v in s {
-            let u = UInt16(bitPattern: v)
-            d.append(UInt8(u & 0xFF))
-            d.append(UInt8(u >> 8))
-        }
-        return d
-    }
-}
-
 /// RMS level in 0...1 (dBFS -50...0 mapped linearly), drives the listening rings.
 public enum AudioLevel {
     public static func rms(_ s: [Int16]) -> Double {
@@ -118,7 +49,7 @@ public final class MicrophonePermission: ObservableObject {
     private let request: () async -> Bool
 
     public convenience init() {
-        self.init(readStatus: { MicStreamer.permission },
+        self.init(readStatus: { AVCaptureDevice.authorizationStatus(for: .audio) },
                   request: { await AVCaptureDevice.requestAccess(for: .audio) })
     }
 
@@ -144,54 +75,6 @@ public final class MicrophonePermission: ObservableObject {
         defer { requesting = false }
         _ = await request()
         refresh()
-    }
-}
-
-/// Microphone -> 24 kHz mono PCM16 chunks. Starting it opens the mic (and may
-/// prompt for permission); nothing starts it until the user holds the talk key.
-public final class MicStreamer {
-    let engine = AVAudioEngine()
-    var converter: PCMConverter?
-    var chunker = PCMChunker()
-    public var onChunk: ((Data) -> Void)?
-    public var onLevel: ((Double) -> Void)?
-    public private(set) var running = false
-    /// Core Audio device to open; nil = the system default input.
-    public var deviceID: UInt32?
-
-    public init() {}
-
-    public static var permission: AVAuthorizationStatus { AVCaptureDevice.authorizationStatus(for: .audio) }
-
-    public func start() throws {
-        guard !running else { return }
-        let input = engine.inputNode
-        if var id = deviceID, let unit = input.audioUnit {
-            // A device that vanished since Settings listed it: keep the default.
-            _ = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
-                                     &id, UInt32(MemoryLayout<UInt32>.size))
-        }
-        let fmt = input.outputFormat(forBus: 0)
-        converter = PCMConverter(from: fmt)
-        input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { [weak self] buf, _ in self?.handle(buf) }
-        try engine.start()
-        running = true
-    }
-
-    public func stop() {
-        guard running else { return }
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
-        running = false
-        if let tail = chunker.flush() { onChunk?(tail) }
-    }
-
-    /// Public so tests can feed generated buffers without a microphone.
-    public func handle(_ buf: AVAudioPCMBuffer) {
-        if converter == nil { converter = PCMConverter(from: buf.format) }
-        guard let samples = converter?.convert(buf), !samples.isEmpty else { return }
-        onLevel?(AudioLevel.level(samples))
-        for c in chunker.push(samples) { onChunk?(c) }
     }
 }
 
@@ -269,7 +152,6 @@ public enum OnDeviceSpeechError: Error, LocalizedError, Equatable, Sendable {
 }
 
 /// Abstract push-to-talk speech recognizer for the app and tests.
-@MainActor
 public protocol SpeechTranscribing: AnyObject {
     var deviceID: UInt32? { get set }
     var onPartial: ((String) -> Void)? { get set }
@@ -394,7 +276,6 @@ final class AppleSFSpeechSession: OnDeviceRecognitionSession {
 /// Streams partial transcripts while held, never falls back to server recognition,
 /// falls back to the best partial if finalization takes > ~1 s on release, and
 /// tears down engine/tap/recognizer completely when released.
-@MainActor
 public final class OnDeviceSpeechRecognizer: SpeechTranscribing {
     public var deviceID: UInt32?
     public var onPartial: ((String) -> Void)?
@@ -553,11 +434,9 @@ public final class OnDeviceSpeechRecognizer: SpeechTranscribing {
         if let f = finalResult {
             result = f
         } else if !finished {
-            let timeoutNs = UInt64(max(0.05, finalTimeout) * 1_000_000_000)
             let waited = await withCheckedContinuation { (cont: CheckedContinuation<String?, Never>) in
                 finalWaiter = cont
-                Task { @MainActor [weak self] in
-                    try? await Task.sleep(nanoseconds: timeoutNs)
+                DispatchQueue.main.asyncAfter(deadline: .now() + finalTimeout) { [weak self] in
                     guard let self, let pending = self.finalWaiter else { return }
                     self.finalWaiter = nil
                     pending.resume(returning: nil)

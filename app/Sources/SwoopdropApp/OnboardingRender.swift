@@ -57,7 +57,6 @@ enum OnboardingRender {
         s.privateApp = ""
         s.mode = .background
         s.voiceOn = false
-        s.voiceLocal = false
         s.confirmRisky = true
         s.demo = .idle
         s.consent = Disclosure.Consent(accepted: Set(s.recipients))

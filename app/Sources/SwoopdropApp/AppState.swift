@@ -214,8 +214,6 @@ final class AppState: ObservableObject {
     var brainHealth: (Bool) -> Void = { _ in }
     /// The popover's "Download…" on the update note (set by the app delegate).
     var openUpdate: () -> Void = {}
-    /// "Voice stays on this Mac": speech-to-text on a local Whisper server (README: Voice that stays on your Mac).
-    @Published var voiceLocal: Bool { didSet { defaults.set(voiceLocal, forKey: "voiceLocal") } }
     /// Spoken language, ISO 639-1 ("" = detect).
     @Published var voiceLanguage: String { didSet { defaults.set(voiceLanguage, forKey: "voiceLanguage") } }
     /// How much pointer motion counts as "you took control" in Drive and Dry-run.
@@ -361,7 +359,6 @@ final class AppState: ObservableObject {
         consent = Disclosure.Consent()
         autoStartBrain = d.object(forKey: "autoStartBrain") as? Bool ?? true
         updateDaily = d.bool(forKey: "updateDailyCheck")  // off unless turned on
-        voiceLocal = d.bool(forKey: "voiceLocal")
         voiceLanguage = d.string(forKey: "voiceLanguage") ?? ""
         // Answers are written on screen; speaking them is opt-in (off until turned on).
         voiceOn = d.object(forKey: "voiceOn") as? Bool ?? false
@@ -394,32 +391,17 @@ final class AppState: ObservableObject {
     var providerSpec: String { BrainLaunch.spec(model: model, demo: demoMode) }
 
     /// Voice flags for the brain we start (a brain someone else runs keeps its own).
-    var brainArguments: [String] { BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage).serveArguments }
-
-    /// What the connected brain says about its speech-to-text
-    /// (`session.created.voice_local`); nil before it says so or for an older brain.
-    @Published var brainReportsVoiceLocal: Bool?
-
-    /// True only when the connected brain reported that the voice stays on
-    /// this Mac: what the disclosure says, and what drops the Live model's
-    /// company from the recipients. The setting alone never counts.
-    var voiceStaysLocal: Bool { BrainLaunch.Voice.staysLocal(brainReported: brainReportsVoiceLocal) }
-
-    /// "Voice stays on this Mac" turned on or off; restart our brain.
-    func setVoiceLocal(_ on: Bool) {
-        voiceLocal = on
-        brainSettingsChanged()
-    }
+    var brainArguments: [String] { BrainLaunch.Voice(language: voiceLanguage).serveArguments }
 
     // MARK: - What leaves the Mac
 
     /// Who receives data: the configured endpoint when remote.
     var recipients: [String] {
-        Disclosure.recipients(baseURL: baseURL, demo: demoMode, voiceLocal: voiceStaysLocal)
+        Disclosure.recipients(baseURL: baseURL, demo: demoMode)
     }
 
     var disclosureText: String {
-        Disclosure.firstRun(recipients: shownRecipients, voiceLocal: voiceStaysLocal, memoryOn: companion.memoryEnabled)
+        Disclosure.firstRun(recipients: shownRecipients, memoryOn: companion.memoryEnabled)
     }
 
     /// The app Private mode shares, nil when none is picked.
@@ -432,7 +414,7 @@ final class AppState: ObservableObject {
     /// The streaming indicator line, while connected.
     var sendingText: String {
         Disclosure.indicator(capture: captureMode, targetApp: sharedApp, recipients: recipients,
-                             active: menuBarActivity.isActive, voiceLocal: voiceStaysLocal)
+                             active: menuBarActivity.isActive)
     }
 
     /// Apps Private mode can share: running apps with a Dock icon, not Swoopdrop.
@@ -502,7 +484,6 @@ final class AppState: ObservableObject {
         connectionAttempt = attempt
         session?.close()
         session = nil
-        brainReportsVoiceLocal = nil  // the next brain says for itself
         // Nothing is captured or sent before the user accepted the disclosure.
         guard disclosureAccepted else {
             status = .off
@@ -695,7 +676,6 @@ final class AppState: ObservableObject {
             guard let self, let s, self.session === s else { return }
             self.status = .connected
             self.brainSession = created.session
-            self.brainReportsVoiceLocal = created.voice_local
             self.rememberedTaskIDs.removeAll()
             self.sendMemory()  // before any queued request, so its plan gets it
             let queued = self.pendingText

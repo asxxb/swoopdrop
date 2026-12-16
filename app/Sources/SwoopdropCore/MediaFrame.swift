@@ -2,11 +2,9 @@ import Foundation
 
 /// Binary media frame: `[1 byte kind][8 bytes float64 ts][4 bytes uint32 seq][payload]`.
 /// Header fields are big-endian (network order, Python `struct.pack(">BdI", ...)`).
-/// PCM16 audio samples inside the payload stay little-endian.
 public struct MediaFrame: Equatable, Sendable {
     public enum Kind: UInt8, Sendable {
         case jpeg = 0x01
-        case pcm16 = 0x02
         /// Brain -> client: the live agent's voice, PCM16 24 kHz mono.
         case voice = 0x03
     }

@@ -106,7 +106,7 @@ def test_instant_zoom_uses_ctrl_off_macos():
 
 def test_a_windows_session_plans_ctrl_end_to_end():
     async def run():
-        hub = Hub(Config(provider="fake", decider="local", stt="fake:search"))
+        hub = Hub(Config(provider="fake", decider="local"))
         with socket_dir() as tmp:
             async with ws_connection(hub.websocket, tmp + "/ws") as ws:
                 await send(ws, "session.create", mode="dry-run", modes=["dry-run"], platform="windows")

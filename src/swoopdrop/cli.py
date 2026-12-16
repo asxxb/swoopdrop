@@ -24,12 +24,11 @@ def _config_from_args(args) -> Config:
         "max_turns": getattr(args, "max_turns", None),
         "fps": getattr(args, "fps", None),
         "display": getattr(args, "display", None),
-        "stt": getattr(args, "stt", None),
         "stt_language": getattr(args, "stt_language", None),
         "runs_dir": getattr(args, "runs_dir", None),
     }
     cfg = load_config(getattr(args, "config", None), overrides)
-    from .audio.stt import normalize_language
+    from .languages import normalize_language
 
     try:
         cfg.stt_language = normalize_language(cfg.stt_language)
@@ -51,7 +50,6 @@ def _key_vendor(spec: str) -> str | None:
         "ollama",
         "lmstudio",
         "vllm",
-        "whisper-local",
     }:
         return None
     return vendor
@@ -80,12 +78,6 @@ def _perm_checks_windows() -> list[tuple[str, str, str]]:
             "--live" + ("" if elevated else " (elevated targets need running as administrator)"),
         )
     )
-    try:
-        import sounddevice  # noqa: F401
-
-        rows.append(("Microphone", "ok", "--voice (optional extra installed)"))
-    except Exception:
-        rows.append(("Microphone", "not checked", "--voice needs pip install 'swoopdrop[voice]'"))
     return rows
 
 
@@ -113,9 +105,9 @@ def _perm_checks_macos() -> list[tuple[str, str, str]]:
 
         status = AV.AVCaptureDevice.authorizationStatusForMediaType_(AV.AVMediaTypeAudio)
         names = {0: "not asked yet", 1: "restricted", 2: "DENIED", 3: "ok"}
-        rows.append(("Microphone", names.get(int(status), str(status)), "--voice"))
+        rows.append(("Microphone", names.get(int(status), str(status)), "push-to-talk (app)"))
     except Exception as exc:
-        rows.append(("Microphone", f"unknown ({type(exc).__name__})", "--voice"))
+        rows.append(("Microphone", f"unknown ({type(exc).__name__})", "push-to-talk (app)"))
     return rows
 
 
@@ -332,7 +324,7 @@ def doctor_fixes(
         if name == "Microphone":
             if status == "DENIED":
                 fixes.append(
-                    f"Microphone is blocked for {host_app}. Only needed for --voice. Turn it on in "
+                    f"Microphone is blocked for {host_app}. Only needed for push-to-talk. Turn it on in "
                     "System Settings > Privacy & Security > Microphone, then restart the app."
                 )
             continue
@@ -386,45 +378,12 @@ def doctor_notes(cfg: Config) -> list[str]:
     return []
 
 
-LOCAL_STT_START = (
-    "whisper-server --host 127.0.0.1 --port 8178 --inference-path /v1/audio/transcriptions -l auto -m <model.bin>"
-)
+def voice_check(cfg: Config) -> tuple[str, str | None]:
+    """(status line, fix or None) for speech-to-text."""
+    from .languages import language_name
 
-
-def voice_check(cfg: Config, probe=None) -> tuple[str, str | None]:
-    """(status line, fix or None) for speech-to-text. Sends no audio."""
-    from .audio.stt import LOCAL_VENDOR, language_name, probe_local
-
-    vendor, _ = split_spec(cfg.stt)
     lang = f", language {language_name(cfg.stt_language)}" if cfg.stt_language else ", language auto"
-    if vendor == "fake":
-        return f"{cfg.stt} (scripted, no audio is sent anywhere){lang}", None
-    if vendor != LOCAL_VENDOR:
-        where = "sent to " + (cfg.base_url(vendor) or vendor)
-        key = _key_vendor(cfg.stt)
-        missing = key is not None and cfg.api_key(key) is None
-        line = f"{cfg.stt}, audio is {where}{lang}" + (" (key missing)" if missing else "")
-        fix = None
-        if missing:
-            fix = (
-                f"Voice uses {cfg.stt}, which needs {KEY_ENV_FOR.get(key, 'a ' + key + ' key')}. Set it, or keep "
-                "the voice on this Mac with a local Whisper server: --stt whisper-local (README: Voice that stays on your Mac)."
-            )
-        return line, fix
-    base = cfg.base_url_unchecked(LOCAL_VENDOR)
-    status = asyncio.run((probe or probe_local)(base))
-    line = f"{cfg.stt}, audio stays on this Mac: {status}{lang}"
-    if status.startswith("answers"):
-        return line, None
-    if status.startswith("REFUSED"):
-        return line, (
-            f"The local speech-to-text URL is not on this Mac ({base}). Set "
-            "SWOOPDROP_WHISPER_LOCAL_BASE_URL=http://127.0.0.1:8178/v1."
-        )
-    return line, (
-        f"Voice is set to stay on this Mac, but no local Whisper server answers at {base}. "
-        f"Start one locally: {LOCAL_STT_START}"
-    )
+    return f"on-device Apple Speech (Swoopdrop.app){lang}", None
 
 
 def _port_open(host: str, port: int) -> bool:
@@ -465,7 +424,7 @@ def cmd_doctor(args) -> int:
     local = asyncio.run(_local_servers(cfg))
     for vendor, status in local:
         print(f"  {vendor:<18} {status}")
-    print(f"\nConfigured: provider={cfg.provider} decider={cfg.decider} stt={cfg.stt}")
+    print(f"\nConfigured: provider={cfg.provider} decider={cfg.decider}")
     selection = (None, None) if sys.platform == "win32" else app_selection()
     for line in selected_key_report(cfg, *selection):
         print(line)
@@ -633,27 +592,9 @@ async def _run_async(args, cfg: Config) -> int:
             )
 
     task_text = args.text
-    voice_task = None
     try:
-        if args.voice or args.voice_file:
-            from .audio.voice import TranscriptionFailed
-
-            try:
-                task_text = await _voice_start(args, cfg, decider, brain, out)
-            except TranscriptionFailed as exc:
-                out(
-                    f"speech-to-text failed: {exc}; check the speech-to-text service, its key and the network. Nothing to do"
-                )
-                return 3
-            except Exception as exc:
-                out(f"voice input unavailable: {exc}")
-                return 2
-            if task_text is None:
-                out("no utterance addressed to the agent; nothing to do")
-                return 1
-            voice_task = brain._voice_task  # type: ignore[attr-defined]
         if not task_text:
-            out("nothing to do: pass --text or --voice/--voice-file")
+            out("nothing to do: pass --text")
             return 2
         out(f"task: {task_text}")
         result = await brain.run(task_text)
@@ -665,8 +606,6 @@ async def _run_async(args, cfg: Config) -> int:
         capturer.stop()
         if monitor:
             monitor.stop()
-        if voice_task:
-            voice_task.cancel()
         await aclose_all()
 
     if result.status == "unverified":
@@ -696,68 +635,6 @@ async def _run_async(args, cfg: Config) -> int:
     tasks.close()
     ok = {"done", "asked", "max_turns"} | ({"unverified"} if not live else set())  # dry-run cannot verify
     return 0 if result.status in ok else 1
-
-
-async def _voice_start(args, cfg: Config, decider, brain, out):
-    """Start the voice pipeline; return the first utterance addressed to us
-    (possibly a partial, before the user finished speaking)."""
-    from .audio import VoicePipeline, make_stt, mic_chunks, wav_chunks
-    from .audio.voice import TranscriptionFailed
-
-    try:
-        stt = make_stt(cfg.stt, cfg)
-    except ValueError as exc:  # unknown spec, or a local STT URL that is not loopback
-        raise SystemExit(f"speech-to-text: {exc}") from None
-    first: asyncio.Future = asyncio.get_running_loop().create_future()
-
-    def on_intent(text: str) -> None:
-        out(f"voice intent: {text!r}")
-        brain.task_from_partial = True
-        if not first.done():
-            first.set_result(text)
-
-    def on_final(text: str) -> None:
-        out(f"voice final: {text!r}")
-        brain.add_utterance(text)
-
-    pipe = VoicePipeline(stt, decider, partial_every_s=cfg.partial_every_s, on_intent=on_intent, on_final=on_final)
-    source = wav_chunks(args.voice_file, realtime=True) if args.voice_file else mic_chunks()
-    out(f"voice: {'file ' + args.voice_file if args.voice_file else 'microphone'} -> VAD -> {stt.name}")
-
-    async def run_pipe() -> None:
-        try:
-            async with aclosing(source):
-                await pipe.run(source)
-        except asyncio.CancelledError:
-            first.cancel()
-            raise
-        except Exception as exc:
-            if not first.done():
-                first.set_exception(exc)
-            elif not first.cancelled():
-                out(f"voice input stopped: {exc}")
-        else:
-            if not first.done():
-                if pipe.stt_failures:
-                    # Speech was heard and could not be transcribed: not the
-                    # same as silence (public issue #166).
-                    n, reasons = len(pipe.stt_failures), ", ".join(dict.fromkeys(pipe.stt_failures))
-                    first.set_exception(
-                        TranscriptionFailed(
-                            f"{stt.name} could not transcribe {n} utterance{'s' if n > 1 else ''} ({reasons})"
-                        )
-                    )
-                else:
-                    first.set_result(None)
-
-    worker = asyncio.create_task(run_pipe())
-    brain._voice_task = worker  # type: ignore[attr-defined]
-    try:
-        return await first
-    except asyncio.CancelledError:
-        worker.cancel()
-        await asyncio.gather(worker, return_exceptions=True)
-        raise
 
 
 def cmd_run(args) -> int:
@@ -909,12 +786,6 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--provider", help="vendor:model, e.g. openai-compatible:gpt-4o-mini or ollama:qwen2.5vl:7b")
     r.add_argument("--decider", help="local")
     r.add_argument("--text", help="task text")
-    r.add_argument("--voice", action="store_true", help="listen on the microphone")
-    r.add_argument("--voice-file", help="use a 16-bit WAV file as the microphone")
-    r.add_argument(
-        "--stt",
-        help="speech-to-text spec, e.g. openai-compatible: or whisper-local to keep the audio on this Mac",
-    )
     r.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
     mode = r.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", default=True, help="print commands, inject nothing (default)")
@@ -934,7 +805,6 @@ def build_parser() -> argparse.ArgumentParser:
     common(d)
     d.add_argument("--ping", action="store_true", help="send a tiny request to each provider with a key")
     d.add_argument("--ping-spec", action="append", help="provider spec to ping (repeatable)")
-    d.add_argument("--stt", help="check this speech-to-text spec instead of the configured one (e.g. whisper-local)")
     d.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
     d.set_defaults(func=cmd_doctor)
 
@@ -951,7 +821,7 @@ def build_parser() -> argparse.ArgumentParser:
     serve = sub.add_parser("serve", help="listen for v1 app sessions")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8765)
-    for key in ("provider", "decider", "stt", "config"):
+    for key in ("provider", "decider", "config"):
         serve.add_argument("--" + key)
     serve.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
     serve.add_argument("--runs-dir", help="write a JSONL timing log per app session here (local only)")
@@ -988,16 +858,8 @@ def serve_notes(cfg: Config) -> list[str]:
         supplied = set(filter(None, (from_app or "").split(",")))
         where = "from Swoopdrop.app (Keychain)" if src in supplied else "from this environment"
         notes.append(f"model {cfg.provider} uses {src}, {where}")
-    from .audio.stt import LOCAL_VENDOR, LocalURLError, language_name, loopback_url
+    from .languages import language_name
 
-    if split_spec(cfg.stt)[0] == LOCAL_VENDOR:
-        try:
-            notes.append(
-                f"speech-to-text {cfg.stt} at {loopback_url(cfg.base_url_unchecked(LOCAL_VENDOR))}: "
-                "audio stays on this Mac"
-            )
-        except LocalURLError as exc:
-            notes.append(f"speech-to-text {cfg.stt} is refused: {exc}")
     if cfg.stt_language:
         notes.append(f"spoken language: {language_name(cfg.stt_language)} ({cfg.stt_language})")
     return notes

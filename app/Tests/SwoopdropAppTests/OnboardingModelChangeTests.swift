@@ -157,13 +157,13 @@ final class StubSpeechTranscriber: SpeechTranscribing {
     #expect(!state.listening)
     #expect(state.overlay.model.micLevel == 0)
 
-    for _ in 0..<20 where fake.stopCalls == 0 {
+    for _ in 0..<40 where state.pendingText.isEmpty {
         try? await Task.sleep(nanoseconds: 10_000_000)
     }
     #expect(fake.stopCalls == 1)
     #expect(!fake.running)
     #expect(state.pendingText.count == 1)
-    #expect(state.pendingText[0] == PendingText(
+    #expect(try #require(state.pendingText.first) == PendingText(
         text: "click Wi-Fi",
         replay: false,
         pointer: ClientState.Point(x: 245, y: 181),

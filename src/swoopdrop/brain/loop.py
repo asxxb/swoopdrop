@@ -256,7 +256,6 @@ class Brain:
         self.timings: list[ActionTiming] = []
         self.extra_images: list[Frame] = []
         self.interrupted = asyncio.Event()
-        self.task_from_partial = False
         self._done_summary: str | None = None
         self._last_dispatch_t: float | None = None
         self._watchers: list[asyncio.Task] = []  # app-response clocks, outlive their turn
@@ -295,15 +294,6 @@ class Brain:
         """Called from the input monitor (any thread) when the user takes over."""
         self.interrupted.set()
         self._log("interrupt", reason=reason)
-
-    def add_utterance(self, text: str) -> None:
-        """Final transcript. If the task started from a partial, upgrade it."""
-        self.transcript.append(text)
-        if self.task_from_partial and getattr(self, "task", None):
-            self.task_from_partial = False
-            if text.strip() != self.task.strip():
-                self.feedback.append(f"The user finished speaking; full request: {text!r}")
-                self.task = text
 
     def _cursor_px(self, frame: Frame) -> tuple[int, int] | None:
         if not self.cursor or frame.display is None:

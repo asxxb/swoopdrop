@@ -36,7 +36,7 @@ async def _until(ws, kind: str, timeout: float = 3.0, **fields) -> dict:
 
 @asynccontextmanager
 async def _open_session(**cfg_kw):
-    cfg = Config(provider="fake:demo", decider="local", stt="fake:search", **cfg_kw)
+    cfg = Config(provider="fake:demo", decider="local", **cfg_kw)
     hub = Hub(cfg)
     with socket_dir() as tmp:
         async with ws_connection(hub.websocket, tmp + "/ws") as ws:
@@ -120,10 +120,6 @@ def test_observe_requests_capture_and_grace_period_drops_ring():
             await asyncio.sleep(0.02)
             assert s.ring.newest() is not None
 
-            # Audio chunk extends/reschedules idle timer, then stops after grace.
-            await ws.send(HEADER.pack(2, 0, 1) + b"\x00\x00" * 40)
-            await _send(ws, "input.audio.end")
-            await _until(ws, "error", code="audio")
             stopped_cap = await _until(ws, "media.capture", active=False)
             assert stopped_cap == {"active": False}
             assert s.ring.newest() is None

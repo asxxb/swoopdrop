@@ -31,8 +31,6 @@ DEFAULT_BASE_URLS: dict[str, str] = {
     "lmstudio": "http://localhost:1234/v1",
     "vllm": "http://localhost:8000/v1",
     "openai-compatible": "http://localhost:8000/v1",
-    # Local Whisper server for speech-to-text. Loopback only: audio/stt.py refuses any other host.
-    "whisper-local": "http://127.0.0.1:8178/v1",
 }
 
 CWD_CONFIG = Path("swoopdrop.toml")
@@ -54,10 +52,9 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         "risk_threshold",
         "risk_timeout_s",
         "confirmations",
-        # Where the screen and the voice go: a cloned repo must not pick
+        # Where the screen goes: a cloned repo must not pick
         # another company than the one the user chose.
         "provider",
-        "stt",
     }
 )
 
@@ -134,11 +131,9 @@ class Config:
     confirmations: bool = True
 
     # voice
-    stt: str = "openai-compatible:"  # "whisper-local" keeps the audio on this Mac
     # Spoken language as an ISO 639-1 code ("es", "fr", "pt-BR" -> "pt"); ""
-    # = detect. Sent to the transcription call and named in the planner prompt.
+    # = detect. Named in the planner prompt.
     stt_language: str = ""
-    partial_every_s: float = 1.0
 
     # Ollama: thinking is off by default so thinking models
     # answer with command lines fast. [ollama] think = true keeps it on for
@@ -175,9 +170,7 @@ class Config:
         return url
 
     def base_url_unchecked(self, vendor: str) -> str:
-        """The configured URL before check_base_url. Only for callers with a
-        stricter check of their own (whisper-local: loopback only, in
-        audio/stt.loopback_url)."""
+        """The configured URL before check_base_url."""
         env = os.environ.get(f"SWOOPDROP_{vendor.upper().replace('-', '_')}_BASE_URL")
         return (env or self.base_urls.get(vendor) or "").rstrip("/")
 

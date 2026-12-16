@@ -44,8 +44,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Live microphone input. Not needed for --voice-file.
-voice = ["sounddevice==0.5.6"]
 # coverage: the CI gate's coverage floor (make ci-python); no dependencies of its own.
 dev = [
   "pytest==9.2.0",

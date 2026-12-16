@@ -7,8 +7,7 @@ import time
 
 import pytest
 
-from swoopdrop.audio.voice import INTENT_COMPLETE
-from swoopdrop.decide.base import addressed_to_agent
+from swoopdrop.decide.base import needs_replan, risk
 from swoopdrop.decide.local import LocalDecider
 
 EDGE_INPUTS = [
@@ -25,9 +24,9 @@ EDGE_INPUTS = [
 
 
 @pytest.mark.parametrize(("label", "text"), EDGE_INPUTS)
-def test_local_decider_addressed_and_intent_complete_edge_inputs(label, text):
+def test_local_decider_risk_and_replan_edge_inputs(label, text):
     decider = LocalDecider()
-    questions = [addressed_to_agent(), INTENT_COMPLETE]
+    questions = [risk(), needs_replan()]
 
     t0 = time.perf_counter()
     answers = asyncio.run(decider.decide(questions, text=text))
@@ -35,17 +34,7 @@ def test_local_decider_addressed_and_intent_complete_edge_inputs(label, text):
 
     assert elapsed < 0.5, f"{label} took {elapsed:.3f}s"
     assert len(answers) == 2
-    for expected_name, ans in zip(("addressed_to_agent", "intent_complete"), answers):
-        assert ans.name == expected_name
-        assert ans.kind == "predicate"
-        assert ans.backend == "local"
-        assert ans.probability is not None and 0.0 <= ans.probability <= 1.0
-        assert ans.latency_ms >= 0.0
-
-    # Also exercise separate single-question calls for both questions.
-    t1 = time.perf_counter()
-    (single_addr,) = asyncio.run(decider.decide([addressed_to_agent()], text=text))
-    (single_intent,) = asyncio.run(decider.decide([INTENT_COMPLETE], text=text))
-    assert (time.perf_counter() - t1) < 0.5
-    assert 0.0 <= single_addr.probability <= 1.0
-    assert 0.0 <= single_intent.probability <= 1.0
+    assert answers[0].name == "risk" and answers[0].kind == "score"
+    assert answers[0].score is not None and 0.0 <= answers[0].score <= 4.0
+    assert answers[1].name == "needs_replan" and answers[1].kind == "predicate"
+    assert answers[1].probability is not None and 0.0 <= answers[1].probability <= 1.0

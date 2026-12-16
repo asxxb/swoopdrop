@@ -187,7 +187,7 @@ final class FakeInputs: AudioInputListing {
     @Test func microphoneComesFromTheFakeList() {
         let inputs = FakeInputs([AudioInputDevice(id: 9, uid: "USB-1", name: "Studio Mic")])
         #expect(MicrophoneChoice.resolve(uid: "USB-1", in: inputs.inputDevices())?.id == 9)
-        let mic = MicStreamer()
+        let mic = OnDeviceSpeechRecognizer()
         #expect(mic.deviceID == nil && !mic.running)  // default device, never opened here
     }
 }

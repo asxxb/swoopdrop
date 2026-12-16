@@ -293,7 +293,7 @@ def test_prompts_offer_drawing_only_to_clients_that_draw():
 # ----------------------------------------------------------------- server
 @asynccontextmanager
 async def client(mode="guide", capabilities=("ax.query", "ax.elements", "draw", "draw.visible"), target="FixtureApp"):
-    hub = Hub(Config(provider="fake", decider="local", stt="fake:search"))
+    hub = Hub(Config(provider="fake", decider="local"))
     with TemporaryDirectory(dir="/tmp") as tmp:
         path = tmp + "/ws"
         async with unix_serve(hub.websocket, path), unix_connect(path, uri="ws://localhost/v1/session") as ws:

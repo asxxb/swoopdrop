@@ -22,16 +22,7 @@ RISKY = re.compile(
     re.I,
 )
 MILD = re.compile(r"\b(save|download|install|accept|allow|share|invite|reply|forward|close|quit)\b", re.I)
-IMPERATIVE = re.compile(
-    r"\b(open|search|click|go to|find|show|type|scroll|close|play|send|write|move|start|stop|"
-    r"can you|could you|please|help me|let'?s|swoopdrop)\b",
-    re.I,
-)
 
-
-# The same two lists in the languages the docs cover (es, fr, de, pt, ru with
-# word boundaries; ar, hi, zh, ja, ko as plain substrings, since their words
-# are not split by \b). More risk words only ever ask for more confirmations.
 _RISKY_WORDS = (
     "envía|enviar|envia|manda|mandar|borra|borrar|elimina|eliminar|compra|comprar|paga|pagar|publica|publicar|"
     "transfiere|transferir|"  # es
@@ -50,29 +41,10 @@ RISKY_I18N_PLAIN = re.compile(
     "送信|送って|削除|購入|支払|投稿|送金|"  # ja
     "보내|전송|삭제|구매|결제|게시|송금"  # ko
 )
-_IMPERATIVE_WORDS = (
-    "abre|abrir|busca|buscar|haz clic|pulsa|escribe|muestra|cierra|encuentra|por favor|"  # es
-    "ouvre|ouvrir|cherche|écris|montre|va sur|ferme|trouve|s'il te plaît|s'il vous plaît|"  # fr
-    "öffne|öffnen|suche|klick|klicke|tippe|schreib|schreibe|zeig|zeige|geh zu|schließe|finde|bitte|"  # de
-    "abra|pesquise|busque|digite|escreva|mostre|vá para|feche|encontre|"  # pt
-    "открой|найди|нажми|напиши|введи|покажи|перейди|закрой|пожалуйста"  # ru
-)
-IMPERATIVE_I18N = re.compile(rf"\b({_IMPERATIVE_WORDS})\b", re.I)
-IMPERATIVE_I18N_PLAIN = re.compile(
-    "افتح|ابحث|اضغط|انقر|اكتب|اعرض|اذهب|أغلق|من فضلك|"  # ar
-    "खोलो|खोलें|खोजो|खोजें|क्लिक|लिखो|लिखें|दिखाओ|दिखाएं|कृपया|"  # hi
-    "打开|搜索|查找|点击|输入|显示|关闭|"  # zh
-    "開いて|検索|探して|クリック|入力|表示|閉じて|ください|"  # ja
-    "열어|검색|찾아|클릭|입력|보여|닫아|주세요"  # ko
-)
 
 
 def risky(text: str) -> bool:
     return bool(RISKY.search(text) or RISKY_I18N.search(text) or RISKY_I18N_PLAIN.search(text))
-
-
-def imperative(text: str) -> bool:
-    return bool(IMPERATIVE.search(text) or IMPERATIVE_I18N.search(text) or IMPERATIVE_I18N_PLAIN.search(text))
 
 
 def risk_level(text: str, levels: int = 5) -> float:
@@ -96,11 +68,7 @@ class LocalDecider:
         for q in questions:
             a = Answer(q.name, q.kind, backend=self.name)
             if q.kind == "predicate":
-                if q.name == "addressed_to_agent":
-                    a.probability = 0.85 if imperative(text) else 0.3
-                elif q.name == "intent_complete":
-                    a.probability = 0.85 if (imperative(text) and len(text.split()) >= 4) else 0.3
-                elif q.name == "needs_replan":
+                if q.name == "needs_replan":
                     a.probability = 0.1
                 else:
                     a.probability = 0.5

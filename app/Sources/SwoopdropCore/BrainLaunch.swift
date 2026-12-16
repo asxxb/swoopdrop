@@ -215,22 +215,15 @@ public enum BrainLaunch {
             .deletingLastPathComponent().path
     }
 
-    /// Voice settings for the brain the app starts. `local` keeps the audio on
-    /// this Mac: speech-to-text goes to a Whisper server on 127.0.0.1 (the
-    /// brain refuses any other host). `language` is an ISO 639-1 code, "" =
-    /// detect. Command and setting names stay English whatever it is.
+    /// Voice settings for the brain the app starts. `language` is an ISO 639-1
+    /// code, "" = detect. Command and setting names stay English whatever it is.
     public struct Voice: Equatable, Sendable {
-        public var local: Bool
         public var language: String
-        public init(local: Bool = false, language: String = "") {
-            self.local = local
+        public init(language: String = "") {
             self.language = language
         }
 
-        public static let localSTT = "whisper-local"
-        public static let localURL = "http://127.0.0.1:8178/v1"
-
-        /// Shown in Settings > Voice; English names, codes as Whisper takes them.
+        /// Shown in Settings > Voice; English names, ISO 639-1 codes.
         public static let languages: [(code: String, name: String)] = [
             ("", "Detect automatically"), ("en", "English"), ("es", "Spanish"), ("fr", "French"),
             ("de", "German"), ("pt", "Portuguese (Brazil)"), ("ar", "Arabic"), ("hi", "Hindi"),
@@ -240,16 +233,9 @@ public enum BrainLaunch {
         /// Extra `serve` arguments. Only known codes pass, so a stored value
         /// can never inject another flag.
         public var serveArguments: [String] {
-            var out: [String] = []
-            if local { out += ["--stt", Self.localSTT] }
-            if Self.languages.contains(where: { $0.code == language && !$0.code.isEmpty }) {
-                out += ["--stt-language", language]
-            }
-            return out
+            guard Self.languages.contains(where: { $0.code == language && !$0.code.isEmpty }) else { return [] }
+            return ["--stt-language", language]
         }
-
-        /// Whether the disclosure may say "your voice stays on this Mac".
-        public static func staysLocal(brainReported: Bool?) -> Bool { brainReported == true }
     }
 
     /// Pick the command: the brain bundled in the app (DMG build), then the

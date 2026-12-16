@@ -19,7 +19,6 @@ __all__ = [
     "Answer",
     "Decider",
     "Frame",
-    "addressed_to_agent",
     "target",
     "step_done",
     "risk",
@@ -63,20 +62,8 @@ class Decider(Protocol):
     ) -> list[Answer]: ...
 
 
-# The five standard questions. Builders keep wording in one place
+# The four standard questions. Builders keep wording in one place
 # so every backend sees identical instructions.
-
-
-def addressed_to_agent() -> Question:
-    return Question(
-        name="addressed_to_agent",
-        kind="predicate",
-        instructions=(
-            "Is this transcript chunk a request or instruction addressed to the computer "
-            "assistant (as opposed to background talk, a phone call, or the user talking "
-            "to someone else)?"
-        ),
-    )
 
 
 def target(options: list[str]) -> Question:

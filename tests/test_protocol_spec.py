@@ -262,7 +262,7 @@ def test_every_frame_of_a_fake_dry_run_session_validates(brain_os, monkeypatch):
 
     async def run():
         ws = FakeWS()
-        s = Session(Config(provider="fake:demo", decider="local", stt="fake:search"), ws)
+        s = Session(Config(provider="fake:demo", decider="local"), ws)
         sent: list = []
         create = DEFS["SessionCreate"]["examples"][0]
         assert not errors(envelope("session.create", create))

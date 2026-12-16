@@ -5,7 +5,6 @@ public enum EventType {
     // client -> brain
     public static let sessionCreate = "session.create"
     public static let inputTextAppend = "input.text.append"
-    public static let inputAudioEnd = "input.audio.end"
     public static let commandResults = "computer.command.results"
     public static let inputNack = "computer.input.nack"
     public static let taskActivate = "task.activate"
@@ -333,8 +332,6 @@ public struct SessionCreated: Codable, Equatable, Sendable {
     public var brain: String?
     public var provider: String?
     public var decider: String?
-    /// The brain's speech-to-text runs on this Mac (whisper-local). Absent from older brains.
-    public var voice_local: Bool?
 }
 
 public enum AgentLabel: String, Codable, CaseIterable, Sendable {

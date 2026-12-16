@@ -5,22 +5,20 @@ import Testing
 @Suite struct DisclosureTests {
     @Test func firstRunTextNamesTheEndpoint() {
         #expect(Disclosure.firstRun(recipients: ["api.example.com"])
-            == "Swoopdrop sends your screen, your voice and the text of the app you are using to api.example.com, while it is running.")
+            == "Swoopdrop sends your screen and the text of the app you are using to api.example.com, while it is running. Your voice stays on this Mac.")
         #expect(Disclosure.firstRun(recipients: ["Server A", "Server B"])
-            == "Swoopdrop sends your screen, your voice and the text of the app you are using to Server A and Server B, while it is running.")
+            == "Swoopdrop sends your screen and the text of the app you are using to Server A and Server B, while it is running. Your voice stays on this Mac.")
         #expect(Disclosure.firstRun(recipients: []).contains("on this Mac only"))
     }
 
-    @Test func voiceThatStaysOnTheMacIsNotListedAsSent() {
-        #expect(Disclosure.firstRun(recipients: ["api.example.com"], voiceLocal: true)
-            == "Swoopdrop sends your screen and the text of the app you are using to api.example.com, while it is running. Your voice stays on this Mac.")
-        #expect(Disclosure.recipients(baseURL: "https://api.example.com/v1", voiceLocal: true)
+    @Test func voiceAlwaysStaysOnThisMac() {
+        #expect(Disclosure.recipients(baseURL: "https://api.example.com/v1")
             == ["api.example.com"])
-        #expect(Disclosure.indicator(capture: .screen, targetApp: nil, recipients: ["api.example.com"], voiceLocal: true)
+        #expect(Disclosure.indicator(capture: .screen, targetApp: nil, recipients: ["api.example.com"])
             == "Sending your screen and app text to api.example.com; your voice stays on this Mac")
-        #expect(Disclosure.indicator(capture: .app, targetApp: "Safari", recipients: ["api.example.com"], active: false, voiceLocal: true)
+        #expect(Disclosure.indicator(capture: .app, targetApp: "Safari", recipients: ["api.example.com"], active: false)
             == "Private: Safari only, shared with api.example.com when you ask; your voice stays on this Mac")
-        #expect(!Disclosure.indicator(capture: .screen, targetApp: nil, recipients: ["api.example.com"], voiceLocal: true).contains("voice and"))
+        #expect(!Disclosure.indicator(capture: .screen, targetApp: nil, recipients: ["api.example.com"]).contains("voice and"))
     }
 
     @Test func loopbackAndDemoRecipients() {
@@ -30,16 +28,14 @@ import Testing
         let remote = Disclosure.recipients(baseURL: "https://gpu-box.example.net/v1")
         #expect(remote == ["gpu-box.example.net"])
         #expect(Disclosure.firstRun(recipients: remote).contains("to gpu-box.example.net,"))
-        #expect(!Disclosure.firstRun(recipients: remote).contains("this Mac"))
         #expect(!Disclosure.isLoopback(host: "127.example.com") && Disclosure.isLoopback(host: "127.0.0.2"))
 
-        // Demo mode with local STT sends nothing even when baseURL is remote.
-        #expect(Disclosure.recipients(baseURL: "https://api.example.com/v1", demo: true, voiceLocal: true).isEmpty)
-        #expect(Disclosure.recipients(baseURL: "https://api.example.com/v1", demo: true, voiceLocal: false) == ["api.example.com"])
+        // Demo mode sends nothing even when baseURL is remote.
+        #expect(Disclosure.recipients(baseURL: "https://api.example.com/v1", demo: true).isEmpty)
     }
 
     @Test func localVoiceAndMemoryBothShow() {
-        let both = Disclosure.firstRun(recipients: ["api.example.com"], voiceLocal: true, memoryOn: true)
+        let both = Disclosure.firstRun(recipients: ["api.example.com"], memoryOn: true)
         #expect(both == "Swoopdrop sends your screen and the text of the app you are using to api.example.com, while it is running. Your voice stays on this Mac. "
             + Disclosure.memorySent)
         #expect(!both.contains("your voice and"))
@@ -89,9 +85,9 @@ import Testing
 
     @Test func indicatorSaysWhatAndToWhom() {
         #expect(Disclosure.indicator(capture: .screen, targetApp: nil, recipients: ["Server A"])
-            == "Sending your screen, voice and app text to Server A")
+            == "Sending your screen and app text to Server A; your voice stays on this Mac")
         #expect(Disclosure.indicator(capture: .app, targetApp: "Safari", recipients: ["Server A", "Server B"])
-            == "Private: sending only Safari to Server A and Server B")
+            == "Private: sending only Safari to Server A and Server B; your voice stays on this Mac")
         #expect(Disclosure.indicator(capture: .app, targetApp: nil, recipients: ["Server A"]).contains("pick an app"))
         #expect(Disclosure.indicator(capture: .screen, targetApp: nil, recipients: []) == "Your screen, voice and app text stay on this Mac")
         #expect(Disclosure.menuBarTitle(capture: .screen, targetApp: nil, recipients: ["Server A", "Server B"]) == "Screen → Server A, Server B")

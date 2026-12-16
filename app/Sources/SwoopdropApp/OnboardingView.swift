@@ -588,16 +588,13 @@ struct OnboardingView: View {
             .obLabel("Hold \(state.companion.talk.words) to talk, in any app. Change it in Settings > Shortcuts.")
 
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 12) {
-                    Text("Speech to text").font(.system(.body, weight: .semibold)).foregroundStyle(OB.ink).frame(width: 130, alignment: .leading)
-                    OBSegments(label: "Speech to text", options: [(true, "On this Mac"), (false, "Cloud")],
-                               selection: Binding(get: { state.voiceLocal }, set: { state.setVoiceLocal($0) }))
-                }
-                Text(state.voiceLocal
-                     ? "Whisper on this Mac turns speech into text."
-                     : "Your voice is sent with your request, to the server on the previous screen.")
+                Label("On-device Speech Recognition", systemImage: "cpu")
+                    .font(.system(.body, weight: .semibold)).foregroundStyle(OB.ink)
+                Text("Apple Speech turns speech into text on this Mac. No audio or API key is sent anywhere; only the transcribed text of your request goes to the model.")
                     .font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
             }
+            .accessibilityElement(children: .combine)
+            .obLabel("On-device Speech Recognition. Apple Speech turns speech into text on this Mac.")
 
             VStack(alignment: .leading, spacing: 10) {
                 OBSwitch(title: "Also speak replies", detail: "Off by default. Answers are always written on screen; this reads them out loud too.",

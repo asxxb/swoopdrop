@@ -14,8 +14,7 @@ from io import BytesIO
 from PIL import Image
 
 from .. import draw, instant
-from ..audio.stt import make_stt, voice_stays_local
-from ..audio.utterance import clean_transcript, heard_speech, is_stop
+from ..audio.utterance import clean_transcript, is_stop
 from ..brain import BrainConfig
 from ..brain.prompt import BACKGROUND_HINT
 from ..commands import PIXELS
@@ -143,10 +142,6 @@ def failure_message(result) -> str:
     return text[:300]
 
 
-# Longest push to talk transcribed (24 kHz PCM16 in the buffer).
-MAX_TALK_S = 120
-
-
 class Session:
     def __init__(self, cfg, ws=None):
         self.ws = ws
@@ -161,9 +156,6 @@ class Session:
         self.consent = False
         self.serial = 0
         self.pending = {}
-        self.audio = bytearray()
-        # Push to talk ran past MAX_TALK_S: the rest is dropped and input.audio.end says so.
-        self.audio_overflow = False
         self.job = None
         self.current = None
         self.stopping = False
@@ -177,7 +169,6 @@ class Session:
         self._capture_stop_task = None
         self._capturing_requested = False
         self._observing = 0
-        self.transcription = None
         self.display = 0
         # Set from session.create: the app the client aims input at, if any.
         self.target_app = None
@@ -316,9 +307,6 @@ class Session:
             brain="swoopdrop/0.2",
             provider=self.cfg.provider,
             decider=self.cfg.decider,
-            # Speech-to-text runs on this Mac (whisper-local): the app says
-            # "your voice stays on this Mac" only when its brain reports this.
-            voice_local=voice_stays_local(self.cfg),
         )
         await self.emit("computer.label.updated", label=self.status)
 
@@ -327,22 +315,6 @@ class Session:
         if not math.isfinite(ts) or ts < 0:
             raise ValueError("invalid timestamp")
         payload = msg[HEADER.size :]
-        if kind == 2:
-            self._cancel_capture_stop()
-            self._capturing_requested = True
-            if len(payload) % 2:
-                self.audio.clear()
-                raise ValueError("invalid PCM16")
-            if self.audio_overflow:
-                return  # past the cap: dropped until input.audio.end, which says so
-            if len(self.audio) + len(payload) > 24000 * 2 * MAX_TALK_S:
-                # Not an invalid event: the user just talked long. Nothing of
-                # this recording is transcribed or sent anywhere.
-                self.audio.clear()
-                self.audio_overflow = True
-                return
-            self.audio.extend(payload)
-            return
         if kind != 1 or (self.ring.newest() and seq <= self.ring.seq):
             raise ValueError("invalid frame kind or sequence")
         try:
@@ -387,29 +359,6 @@ class Session:
     def guard_tripped(self):
         return self.frame_guard is not None and bool(self.frame_guard.tripped)
 
-    async def listen(self, pcm):
-        try:
-            # Silence is never transcribed (nor sent to a cloud speech service).
-            text = await make_stt(self.cfg.stt, self.cfg).transcribe(pcm, 24000) if heard_speech(pcm, 24000) else ""
-            # Speech-to-text writes noise as tags ("[BLANK_AUDIO]", "(coughing)"):
-            # those are not a request, so nothing is planned for them.
-            text = clean_transcript(text)
-            if not text:
-                await self.emit("error", code="audio", message="No speech heard")
-                return
-            if is_stop(text):
-                # "stop", "arrête", "توقف" ...: stop like Esc twice, even while
-                # a task runs (a new task would only be refused as busy).
-                await self.stop()
-                return
-            if not self.guard_tripped():
-                await self.start(text, user=True)  # spoken by the user
-        except Exception as exc:
-            self.last_error = f"{type(exc).__name__}: {exc}"[:300]  # local only, for logs and benches
-            await self.emit("error", code="audio", message="Cannot transcribe or start task")
-        finally:
-            self._schedule_capture_stop(exclude=asyncio.current_task())
-
     async def receive(self, msg):
         if isinstance(msg, bytes):
             self.media(msg)
@@ -429,24 +378,6 @@ class Session:
                         f.meta.update(
                             {k: d[k] for k in ("display", "scale", "changed_rect", "region", "windows") if k in d}
                         )
-            case "input.audio.end":
-                if self.audio_overflow:
-                    self.audio_overflow = False
-                    self.audio.clear()
-                    await self.emit(
-                        "error",
-                        code="audio",
-                        message=f"That push to talk ran past {MAX_TALK_S} s, the most Swoopdrop transcribes at a "
-                        "time. Nothing was sent. Say it in shorter parts, or type it.",
-                    )
-                    return
-                if not self.audio or self.transcription and not self.transcription.done():
-                    raise ValueError("missing audio or busy")
-                # Where a spoken "click" lands: the pointer when the talk keys
-                # were released (instant commands).
-                self.request_pointer = _point(d.get("pointer"))
-                self.transcription = asyncio.create_task(self.listen(bytes(self.audio)))
-                self.audio.clear()
             case "input.text.append":
                 self.request_pointer = _point(d.get("pointer"))
                 replay = d.get("replay", False)
@@ -700,8 +631,7 @@ class Session:
 
     def _capture_busy(self, exclude=None) -> bool:
         job_active = self.job is not None and self.job is not exclude and not self.job.done()
-        stt_active = self.transcription is not None and self.transcription is not exclude and not self.transcription.done()
-        return self.stopping or job_active or stt_active or bool(self.audio) or self._observing > 0
+        return self.stopping or job_active or self._observing > 0
 
     def _cancel_capture_stop(self) -> None:
         if self._capture_stop_task is not None:
@@ -979,13 +909,11 @@ class Session:
 
     async def stop(self, notify=True):
         self.stopping = True
-        self.audio.clear()
-        self.audio_overflow = False
         self.fresh_after = self.clock.now()
-        for job in (self.transcription, self.job):
-            if job and not job.done() and job != asyncio.current_task():
-                job.cancel()
-                await asyncio.gather(job, return_exceptions=True)
+        job = self.job
+        if job and not job.done() and job != asyncio.current_task():
+            job.cancel()
+            await asyncio.gather(job, return_exceptions=True)
         if self.current:
             self.stopped.add(self.current)
             self.tasks.done(self.current)

@@ -67,7 +67,7 @@ async def until(ws, kind, **fields):
 
 @asynccontextmanager
 async def client(mode="dry-run", **create):
-    hub = Hub(Config(provider="fake", decider="local", stt="fake:search"))
+    hub = Hub(Config(provider="fake", decider="local"))
     with socket_dir() as tmp:
         async with ws_connection(hub.websocket, tmp + "/ws") as ws:
             await send(
@@ -94,7 +94,7 @@ async def ack(ws, c, ok=True):
     )
 
 
-def test_streaming_and_audio(monkeypatch):
+def test_streaming_and_text(monkeypatch):
     ready = asyncio.Event()
 
     class Planner(FakeProvider):
@@ -108,9 +108,7 @@ def test_streaming_and_audio(monkeypatch):
 
     async def run():
         async with client() as (ws, s):
-            # Not silence: the brain skips transcribing a silent recording.
-            await ws.send(HEADER.pack(2, 0, 1) + b"\x00\x10\x00\xf0" * 40)
-            await send(ws, "input.audio.end")
+            await send(ws, "input.text.append", text="search")
             await until(ws, "task.updated", title="search")
             await until(ws, "computer.safety.started")
             await until(ws, "computer.safety.finished", outcome="allow")
@@ -443,37 +441,6 @@ def test_port_probes_do_not_log_handshake_tracebacks(monkeypatch):
         asyncio.run(run())
     finally:
         log.removeHandler(handler)
-
-
-def test_push_to_talk_over_the_cap_says_so_and_sends_nothing(monkeypatch):
-    """Past 120 s (the most the brain keeps) push to talk
-    used to answer every extra chunk with "Invalid event or busy session".
-    Now the rest is dropped quietly, the end says so plainly, and no audio
-    leaves the Mac."""
-    from swoopdrop.audio import stt as stt_mod
-
-    sent = []
-    monkeypatch.setattr(stt_mod, "client", lambda *_a, **_k: sent.append(1))  # any request would land here
-
-    async def run():
-        async with client() as (ws, s):
-            s.cfg.stt = "openai-compatible:whisper-1"
-            monkeypatch.setattr(Config, "api_key", lambda self, vendor: "test-key" if vendor == "openai-compatible" else None)
-            # 121 s at 24 kHz, 16-bit mono: audible, sent in chunks like the app does.
-            chunk = b"\x00\x10\x00\xf0" * 12000  # 1 s
-            for i in range(121):
-                await ws.send(HEADER.pack(2, i * 1000, i + 1) + chunk)
-            await send(ws, "input.audio.end")
-            message = (await until(ws, "error", code="audio"))["message"]
-            assert message == (
-                "That push to talk ran past 120 s, the most Swoopdrop transcribes at a time. "
-                "Nothing was sent. Say it in shorter parts, or type it."
-            )
-            # The next push to talk works again.
-            assert not s.audio_overflow and not s.audio
-
-    asyncio.run(run())
-    assert sent == []
 
 
 def test_done_command_does_not_emit_working_and_returns_to_listening(monkeypatch):

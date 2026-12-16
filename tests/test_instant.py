@@ -265,7 +265,7 @@ class NoNetwork:
 async def client(mode="dry-run", **cfg):
     # A real provider and decider spec with no key set: instant commands must
     # not need either.
-    config = Config(**{"provider": "openai:gpt-6-luna", "decider": "openai:gpt-6-luna", "stt": "fake:search", **cfg})
+    config = Config(**{"provider": "openai:gpt-6-luna", "decider": "openai:gpt-6-luna", **cfg})
     hub = Hub(config)
     with socket_dir() as tmp:
         async with ws_connection(hub.websocket, tmp + "/ws") as ws:
@@ -412,13 +412,12 @@ def test_again_repeats_the_last_scroll_and_click_uses_the_pointer(monkeypatch):
 
 
 def test_spoken_click_lands_at_the_pointer_from_push_to_talk(monkeypatch):
-    """Voice: synthesized PCM and a fake recognizer, never the microphone."""
+    """Push-to-talk sends transcribed text + pointer over input.text.append."""
     NoNetwork(monkeypatch)
 
     async def run():
-        async with client("dry-run", stt="fake:click") as (ws, s):
-            await ws.send(HEADER.pack(2, 0, 1) + b"\x00\x10\x00\xf0" * 1200)  # a square wave, not silence
-            await send(ws, "input.audio.end", pointer=dict(x=132, y=74))
+        async with client("dry-run") as (ws, s):
+            await send(ws, "input.text.append", text="click", pointer=dict(x=132, y=74), spoken=True)
             c = (await until(ws, "computer.commands"))["cmds"][0]
             assert c["line"] == "click 64 48" and c["mode"] == "dry-run"
             await ack(ws, c)

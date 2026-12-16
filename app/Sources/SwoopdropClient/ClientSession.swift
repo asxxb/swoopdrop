@@ -489,18 +489,6 @@ public final class ClientSession {
         sendText(text, replay: false, pointer: pt, spoken: true)
     }
 
-    public func sendAudio(_ chunk: Data, seq: UInt32) {
-        connection.send(media: MediaFrame(kind: .pcm16, ts: clock.now(), seq: seq, payload: chunk))
-    }
-
-    /// Push to talk released. Carries the pointer at that moment, so a spoken
-    /// "click" (an instant command) lands where the user points. Typed text
-    /// carries none: the pointer is then on the popover, not on the app.
-    public func endAudio() {
-        let p = Displays.pointer
-        send(EventType.inputAudioEnd, ["pointer": ClientState.Point(x: Double(p.x).rounded(), y: Double(p.y).rounded())])
-    }
-
     public func taskAction(_ type: String, id: String) { send(type, ["task_id": id]) }
 
     /// Planner context from the local memory ("" clears it on the brain).

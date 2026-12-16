@@ -77,7 +77,7 @@ let expectedLabels: [OnboardingStep: [String]] = [
     .share: ["Step 2 of 6: What is sent", "What is sent, and to whom", "Swoopdrop sends your screen",
              "Share: Whole screen", "Share: Private mode: one app", "Back", "I understand"],
     .permissions: ["Let Swoopdrop see, hear and act", "Accessibility: ", "Screen Recording: ", "Microphone: ", "Back", "Continue"],
-    .voice: ["Talk to it", "to talk, in any app", "Speech to text: On this Mac", "Speech to text: Cloud",
+    .voice: ["Talk to it", "to talk, in any app", "On-device Speech Recognition",
              "Also speak replies", "Play a test reply", "Skip", "Continue"],
     .modes: ["How it works with you", "Background", "Guide", "Private mode", "Press Escape twice to stop everything",
              "asks first", "Skip", "Continue"],

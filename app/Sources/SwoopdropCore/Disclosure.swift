@@ -23,11 +23,9 @@ public enum Disclosure {
     }
 
     /// Who receives data while Swoopdrop runs: the configured endpoint when
-    /// remote (either for the planner when not in Demo mode, or for speech-to-text
-    /// when voice is not running locally on this Mac).
-    public static func recipients(baseURL: String = BrainLaunch.defaultBaseURL, demo: Bool = false,
-                                  voiceLocal: Bool = false) -> [String] {
-        guard !demo || !voiceLocal else { return [] }
+    /// remote (not in Demo mode).
+    public static func recipients(baseURL: String = BrainLaunch.defaultBaseURL, demo: Bool = false) -> [String] {
+        guard !demo else { return [] }
         guard let host = endpointRecipient(baseURL: baseURL) else { return [] }
         return [host]
     }
@@ -41,17 +39,15 @@ public enum Disclosure {
         }
     }
 
-    /// The first-run screen, shown once before any frame is sent. With
-    /// `voiceLocal`, speech becomes text on this Mac and the voice is not sent.
+    /// The first-run screen, shown once before any frame is sent. Speech becomes
+    /// text on this Mac via Apple Speech and audio is never sent.
     /// With memory on (the default) it also says what memory sends.
-    public static func firstRun(recipients: [String], voiceLocal: Bool = false, memoryOn: Bool = false) -> String {
+    public static func firstRun(recipients: [String], memoryOn: Bool = false) -> String {
         guard !recipients.isEmpty else {
             let base = "Swoopdrop reads your screen, your voice and the text of the app you are using on this Mac only, while it is running."
             return memoryOn ? base + " " + memoryLocal : base
         }
-        let base = voiceLocal
-            ? "Swoopdrop sends your screen and the text of the app you are using to \(list(recipients)), while it is running. Your voice stays on this Mac."
-            : "Swoopdrop sends your screen, your voice and the text of the app you are using to \(list(recipients)), while it is running."
+        let base = "Swoopdrop sends your screen and the text of the app you are using to \(list(recipients)), while it is running. Your voice stays on this Mac."
         return memoryOn ? base + " " + memorySent : base
     }
 
@@ -63,10 +59,8 @@ public enum Disclosure {
     public static let memoryLocal = "Memory is on: your recent tasks and stated preferences stay on this Mac in ~/.swoopdrop."
 
     /// The first-run screen for the current setup.
-    public static func firstRun(baseURL: String, demo: Bool = false, voiceLocal: Bool = false,
-                                memoryOn: Bool = false) -> String {
-        firstRun(recipients: recipients(baseURL: baseURL, demo: demo, voiceLocal: voiceLocal),
-                 voiceLocal: voiceLocal, memoryOn: memoryOn)
+    public static func firstRun(baseURL: String, demo: Bool = false, memoryOn: Bool = false) -> String {
+        firstRun(recipients: recipients(baseURL: baseURL, demo: demo), memoryOn: memoryOn)
     }
 
     /// What the user agreed to: the set of hosts named in the disclosure
@@ -116,23 +110,17 @@ public enum Disclosure {
         return "\(capture == .screen ? "Screen" : app ?? "") → \(recipients.joined(separator: ", "))"
     }
 
-    public static func indicator(capture: CaptureMode, targetApp: String?, recipients: [String], active: Bool = true,
-                                 voiceLocal: Bool = false) -> String {
-        let stays = voiceLocal ? voiceStays : ""
+    public static func indicator(capture: CaptureMode, targetApp: String?, recipients: [String], active: Bool = true) -> String {
         switch capture {
         case .screen:
             if recipients.isEmpty { return "Your screen, voice and app text stay on this Mac" }
-            if voiceLocal {
-                return active ? "Sending your screen and app text to \(list(recipients))\(stays)"
-                    : "Shared with \(list(recipients)) when you ask: your screen and app text\(stays)"
-            }
-            return active ? "Sending your screen, voice and app text to \(list(recipients))"
-                : "Shared with \(list(recipients)) when you ask: your screen, voice and app text"
+            return active ? "Sending your screen and app text to \(list(recipients))\(voiceStays)"
+                : "Shared with \(list(recipients)) when you ask: your screen and app text\(voiceStays)"
         case .app:
             guard let app = targetApp, !app.isEmpty else { return "Private mode: pick an app to share in Settings" }
             if recipients.isEmpty { return "Private: only \(app), and it stays on this Mac" }
-            return active ? "Private: sending only \(app) to \(list(recipients))\(stays)"
-                : "Private: \(app) only, shared with \(list(recipients)) when you ask\(stays)"
+            return active ? "Private: sending only \(app) to \(list(recipients))\(voiceStays)"
+                : "Private: \(app) only, shared with \(list(recipients)) when you ask\(voiceStays)"
         }
     }
 }
