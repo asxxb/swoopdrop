@@ -114,7 +114,7 @@ def test_provider_conventions():
     assert coordinate_space(get_provider("openai-compatible:google/gemini-3.1-flash-lite", cfg)) == NORM1000
     assert coordinate_space(get_provider("openai-compatible:gemini-3.1-flash-lite", cfg)) == NORM1000
     assert coordinate_space(get_provider("openai-compatible:anthropic/claude-haiku-5-5", cfg)) == PIXELS
-    assert coordinate_space(get_provider("ollama:qwen2.5vl", cfg)) == PIXELS
+    assert coordinate_space(get_provider("openai-compatible:qwen2.5vl", cfg)) == PIXELS
     assert coordinate_space(FakeProvider()) == PIXELS
     # Config override wins; "auto" defers to the provider.
     gem = get_provider("openai-compatible:google/gemini-3.1-flash-lite", cfg)

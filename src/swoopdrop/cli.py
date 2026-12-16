@@ -42,15 +42,7 @@ def _config_from_args(args) -> Config:
 def _key_vendor(spec: str) -> str | None:
     """The vendor whose key a spec needs (None = no key needed)."""
     vendor, _ = split_spec(spec)
-    if vendor in {
-        "local",
-        "heuristic",
-        "none",
-        "fake",
-        "ollama",
-        "lmstudio",
-        "vllm",
-    }:
+    if vendor in {"local", "heuristic", "none", "fake"}:
         return None
     return vendor
 
@@ -106,72 +98,6 @@ async def _ping(spec: str, cfg: Config) -> str:
         return f"FAIL {type(exc).__name__}: {str(exc)[:160]}"
 
 
-def _is_loopback(url: str) -> bool:
-    import ipaddress
-    from urllib.parse import urlparse
-
-    host = (urlparse(url).hostname or "").strip().lower()
-    if host in {"localhost", "::1"} or host.endswith(".localhost"):
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
-
-
-def _local_server_status(r, url: str) -> str:
-    if r.status_code != 200:
-        return f"HTTP {r.status_code} ({url})"
-    try:
-        payload = r.json()
-    except Exception:
-        return f"unexpected response ({url})"
-    if not isinstance(payload, dict) or "data" not in payload:
-        return f"unexpected response ({url})"
-    data = payload["data"]
-    if data is None:
-        return f"reachable at {url} (0 models)"
-    if not isinstance(data, list):
-        return f"unexpected response ({url})"
-    return f"reachable at {url} ({len(data)} models)"
-
-
-async def _local_servers(cfg: Config, transport=None) -> list[tuple[str, str]]:
-    import httpx
-
-    out = []
-    # Loopback servers skip HTTP(S)_PROXY: a proxy cannot reach this Mac's localhost.
-    async with (
-        httpx.AsyncClient(timeout=0.5, trust_env=False, transport=transport) as local_c,
-        httpx.AsyncClient(timeout=0.5, transport=transport) as remote_c,
-    ):
-        for vendor in ("ollama", "lmstudio", "vllm"):
-            try:
-                url = cfg.base_url(vendor)
-            except ValueError as exc:
-                out.append((vendor, f"misconfigured: {exc}"))
-                continue
-            c = local_c if _is_loopback(url) else remote_c
-            try:
-                r = await c.get(f"{url}/models")
-                out.append((vendor, _local_server_status(r, url)))
-            except Exception:
-                out.append((vendor, f"not running ({url})"))
-    return out
-
-
-LOCAL_SERVERS = {
-    "ollama": ("Ollama", "ollama serve"),
-    "lmstudio": ("LM Studio", "start the server in LM Studio"),
-    "vllm": ("vLLM", "vllm serve <model>"),
-}
-
-
-def _local_up(local: list[tuple[str, str]]) -> set[str]:
-    """Local servers that answered with at least one model: a server with none cannot run a turn."""
-    return {v for v, s in local if s.startswith("reachable") and not s.endswith("(0 models)")}
-
-
 KEY_ENV_FOR = {
     "openai-compatible": "OPENAI_COMPATIBLE_API_KEY",
 }
@@ -182,7 +108,6 @@ KEY_ENV_FOR = {
 APP_ID = "com.swoopdrop.app"
 APP_PROVIDERS = {
     "openai-compatible": "openai-compatible",
-    "local": "ollama",
     "demo": "fake",
 }
 # Set by Swoopdrop.app on the brain it starts: the key env var names it supplied
@@ -284,7 +209,6 @@ def _host_app() -> str:
 def doctor_fixes(
     perms: list[tuple[str, str, str]],
     key_vendors: set[str],
-    local_up: set[str],
     cfg: Config,
     host_app: str = "your terminal app",
 ) -> list[str]:
@@ -300,7 +224,7 @@ def doctor_fixes(
             f"open 'x-apple.systempreferences:com.apple.preference.security?{pane}'"
         )
     vendor, _ = split_spec(cfg.provider)
-    usable = bool(key_vendors) or bool(local_up)
+    usable = bool(key_vendors)
     if not usable:
         fixes.append(
             "No model is reachable: set OPENAI_COMPATIBLE_API_KEY and configure a base URL "
@@ -313,19 +237,6 @@ def doctor_fixes(
         env = KEY_ENV_FOR.get(vendor, f"the {vendor} key")
         fixes.append(
             f"The configured model {cfg.provider} needs {env}, which is not set. Set {env} in your environment."
-        )
-    elif vendor in LOCAL_SERVERS and vendor not in local_up:
-        name, start = LOCAL_SERVERS[vendor]
-        try:
-            where = f" at {cfg.base_url(vendor)}"
-        except ValueError:
-            where = ""
-        alt = next((f"--provider {v}:<model>" for v in LOCAL_SERVERS if v in local_up), None)
-        alt = alt or next((f"--provider {v}:<model>" for v in KEY_ENV_FOR if v in key_vendors), None)
-        hint = f", or use a model that is ready: {alt}" if alt else ""
-        fixes.append(
-            f"The configured model {cfg.provider} runs on {name}, which is not serving any model{where}. "
-            f"Start it ({start}) and load a model{hint}."
         )
     return fixes
 
@@ -376,10 +287,6 @@ def cmd_doctor(args) -> int:
         src = cfg.api_key_source(vendor)
         status = f"found in ${src}" if src else "missing (" + " | ".join(cfg.key_envs.get(vendor, [])) + ")"
         print(f"  {vendor:<18} {status}")
-    print("\nLocal OpenAI-compatible servers:")
-    local = asyncio.run(_local_servers(cfg))
-    for vendor, status in local:
-        print(f"  {vendor:<18} {status}")
     print(f"\nConfigured: provider={cfg.provider} decider={cfg.decider}")
     selection = app_selection()
     for line in selected_key_report(cfg, *selection):
@@ -395,8 +302,7 @@ def cmd_doctor(args) -> int:
     voice_line, voice_fix = voice_check(cfg)
     print(f"Voice (speech-to-text): {voice_line}")
     keys = {v for v in KEY_ENV_FOR if cfg.api_key(v)}
-    up = _local_up(local)
-    fixes = doctor_fixes(perms, keys, up, cfg, _host_app())
+    fixes = doctor_fixes(perms, keys, cfg, _host_app())
     if voice_fix:
         fixes.append(voice_fix)
     for note in doctor_notes(cfg):
@@ -701,7 +607,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     r = sub.add_parser("run", help="run the agent loop")
     common(r)
-    r.add_argument("--provider", help="vendor:model, e.g. openai-compatible:gpt-4o-mini or ollama:qwen2.5vl:7b")
+    r.add_argument("--provider", help="vendor:model, e.g. openai-compatible:gpt-4o-mini or fake:demo")
     r.add_argument("--decider", help="local")
     r.add_argument("--text", help="task text")
     r.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)

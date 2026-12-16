@@ -27,9 +27,6 @@ DEFAULT_KEY_ENVS: dict[str, list[str]] = {
 }
 
 DEFAULT_BASE_URLS: dict[str, str] = {
-    "ollama": "http://localhost:11434/v1",
-    "lmstudio": "http://localhost:1234/v1",
-    "vllm": "http://localhost:8000/v1",
     "openai-compatible": "http://localhost:8000/v1",
 }
 
@@ -135,11 +132,6 @@ class Config:
     # = detect. Named in the planner prompt.
     stt_language: str = ""
 
-    # Ollama: thinking is off by default so thinking models
-    # answer with command lines fast. [ollama] think = true keeps it on for
-    # every model; think = ["qwen3-vl:8b"] keeps it on for those models only.
-    ollama: dict[str, Any] = field(default_factory=dict)
-
     # storage
     runs_dir: str = "runs"
     log_sessions: bool = False  # serve: write one JSONL timing log per app session to runs_dir
@@ -173,13 +165,6 @@ class Config:
         """The configured URL before check_base_url."""
         env = os.environ.get(f"SWOOPDROP_{vendor.upper().replace('-', '_')}_BASE_URL")
         return (env or self.base_urls.get(vendor) or "").rstrip("/")
-
-    def ollama_think(self, model: str) -> bool:
-        """True when config keeps Ollama thinking on for `model`."""
-        think = self.ollama.get("think", False)
-        if isinstance(think, list):
-            return model in think
-        return think is True
 
     def set_key_env(self, vendor: str, env_name: str) -> None:
         from .redact import remember_env
@@ -228,19 +213,6 @@ def _checked(key: str, current: Any, value: Any) -> Any:
     return value
 
 
-def _checked_ollama(value: Any) -> dict[str, Any]:
-    """[ollama] table: think = true | false | ["model", ...]."""
-    if not isinstance(value, dict):
-        raise ValueError(f"config 'ollama' must be a table, got {value!r}")
-    think = value.get("think", False)
-    if not (isinstance(think, bool) or (isinstance(think, list) and all(isinstance(m, str) for m in think))):
-        raise ValueError(f"config 'ollama.think' must be true, false or a list of model names, got {think!r}")
-    unknown = sorted(set(value) - {"think"})
-    if unknown:
-        raise ValueError(f"config 'ollama' has unknown keys: {', '.join(unknown)}")
-    return dict(value)
-
-
 def _apply(cfg: Config, data: dict[str, Any]) -> None:
     names = {f.name for f in fields(cfg)}
     for key, value in data.items():
@@ -250,8 +222,6 @@ def _apply(cfg: Config, data: dict[str, Any]) -> None:
                 cfg.set_key_env(vendor, str(env_name))
         elif key == "base_urls" and isinstance(value, dict):
             cfg.base_urls.update({k: str(v) for k, v in value.items()})
-        elif key == "ollama":
-            cfg.ollama.update(_checked_ollama(value))
         elif key in names:
             setattr(cfg, key, _checked(key, getattr(cfg, key), value))
 

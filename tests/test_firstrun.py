@@ -45,14 +45,14 @@ def _clear_keys(monkeypatch):
 def test_doctor_all_good(monkeypatch):
     _clear_keys(monkeypatch)
     monkeypatch.setenv("OPENAI_COMPATIBLE_API_KEY", "x")
-    assert doctor_fixes(ALL_OK, {"openai-compatible"}, set(), Config()) == []
+    assert doctor_fixes(ALL_OK, {"openai-compatible"}, Config()) == []
     assert doctor_notes(Config()) == []
 
 
 def test_doctor_explains_missing_permissions_and_keys(monkeypatch):
     _clear_keys(monkeypatch)
     perms = [("Screen Recording", "MISSING", ""), ("Accessibility", "ok", "")]
-    fixes = doctor_fixes(perms, set(), set(), Config(), host_app="Terminal")
+    fixes = doctor_fixes(perms, set(), Config(), host_app="Terminal")
     text = "\n".join(fixes)
     assert len(fixes) == 2
     assert "Screen Recording is off" in text and "turn on Terminal" in text
@@ -60,12 +60,6 @@ def test_doctor_explains_missing_permissions_and_keys(monkeypatch):
     assert "No model is reachable" in text and "fake:demo" in text
     assert not any("MISSING" in f for f in fixes)
     assert doctor_notes(Config()) == []
-
-
-def test_doctor_local_server_counts_as_a_model(monkeypatch):
-    _clear_keys(monkeypatch)
-    fixes = doctor_fixes(ALL_OK, set(), {"ollama"}, Config(provider="ollama:llama3", decider="local"))
-    assert fixes == []
 
 
 def test_serve_falls_back_to_local_decider(monkeypatch):

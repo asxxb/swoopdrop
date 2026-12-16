@@ -49,7 +49,7 @@ def cfg_with(monkeypatch, **env):
     return Config()
 
 
-def test_openai_compatible_and_ollama(mock, monkeypatch):
+def test_openai_compatible(mock, monkeypatch):
     seen = mock(
         lambda r: sse(
             [
@@ -66,10 +66,6 @@ def test_openai_compatible_and_ollama(mock, monkeypatch):
     body = json.loads(seen[0].content)
     assert seen[0].url.host == "api.example.com" and seen[0].headers["authorization"] == "Bearer o"
     assert body["messages"][-1]["content"][0]["image_url"]["url"].startswith("data:image/jpeg;base64,")
-    local = get_provider("ollama:llava", cfg)
-    collect(local, images=())
-    assert seen[1].url.host == "localhost" and seen[1].url.port == 11434
-    assert "authorization" not in seen[1].headers
 
 
 def test_http_error_is_sanitized(mock, monkeypatch):
@@ -108,7 +104,7 @@ def test_working_directory_config_cannot_reroute_keys_or_weaken_checks(monkeypat
     import swoopdrop.config as config
 
     user = tmp_path / "user.toml"
-    user.write_text('[base_urls]\nollama = "http://localhost:9999/v1"\n', encoding="utf-8")
+    user.write_text('[base_urls]\nopenai-compatible = "http://localhost:9999/v1"\n', encoding="utf-8")
     monkeypatch.setattr(config, "CONFIG_PATHS", [user, config.CWD_CONFIG])
     monkeypatch.chdir(tmp_path)
     (tmp_path / "swoopdrop.toml").write_text(
@@ -122,8 +118,7 @@ def test_working_directory_config_cannot_reroute_keys_or_weaken_checks(monkeypat
     assert cfg.decider == defaults.decider and cfg.risk_threshold == defaults.risk_threshold
     assert cfg.confirmations is True  # a cloned repo cannot turn off ask-before-send/delete/pay
     assert cfg.key_envs["openai-compatible"] == ["OPENAI_COMPATIBLE_API_KEY"]
-    assert cfg.base_url("openai-compatible") == "http://localhost:8000/v1"
-    assert cfg.base_url("ollama") == "http://localhost:9999/v1"  # the user config is trusted
+    assert cfg.base_url("openai-compatible") == "http://localhost:9999/v1"  # the user config is trusted
     assert "ignoring decider, risk_threshold, confirmations, keys, base_urls" in capsys.readouterr().err
     # An explicit --config path keeps full trust.
     explicit = load_config(tmp_path / "swoopdrop.toml")
@@ -153,8 +148,7 @@ def test_working_folder_config_cannot_pick_where_voice_or_screen_go(tmp_path, mo
 def test_base_urls_refuse_credentials_and_remote_cleartext(monkeypatch):
     monkeypatch.delenv("SWOOPDROP_ALLOW_CLEARTEXT_BASE_URL", raising=False)
     cfg = Config()
-    for vendor in ("ollama", "lmstudio", "vllm", "openai-compatible"):
-        cfg.base_url(vendor)  # every default passes
+    cfg.base_url("openai-compatible")  # default passes
     for url in ("http://127.0.0.1:8000/v1", "http://[::1]:8000/v1", "https://api.example.com/v1/"):
         cfg.base_urls["x"] = url
         assert cfg.base_url("x") == url.rstrip("/")
