@@ -85,16 +85,6 @@ struct OverlayRootView: View {
                         .rotationEffect(.degrees(pose.tilt), anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
                         .position(x: tip.x - 3 + 14 + pose.shake, y: tip.y - 3 + 14)
                         .allowsHitTesting(false)
-                    if let b = model.bubble {
-                        let flip = center.x + 24 + 240 > size.width
-                        let w: CGFloat = 264, h: CGFloat = 140
-                        // Tail tip sits 16 pt from the body centre (bubble edge 24 pt).
-                        let x = flip ? center.x - 16 - w / 2 : center.x + 16 + w / 2
-                        SpeechBubble(bubble: b, time: t, tailOnLeft: !flip)
-                            .frame(width: w, height: h, alignment: flip ? .trailing : .leading)
-                            .position(x: x, y: center.y)
-                            .allowsHitTesting(false)
-                    }
                     // Pill: centred on the body centre, its centre 22 pt + half height below it.
                     PillContent(model: model, time: t)
                         .background(GeometryReader { g in
@@ -102,6 +92,16 @@ struct OverlayRootView: View {
                         })
                         .frame(width: 600, height: 60)
                         .position(x: center.x, y: center.y + Theme.Buddy.pillGap + 15)
+                }
+                if onThisScreen, let b = model.bubble, !b.isEmpty, !b.expired(at: t) {
+                    let flip = center.x + 24 + 240 > size.width
+                    let w: CGFloat = 264, h: CGFloat = 140
+                    // Tail tip sits 16 pt from the body centre (bubble edge 24 pt).
+                    let x = flip ? center.x - 16 - w / 2 : center.x + 16 + w / 2
+                    SpeechBubble(bubble: b, time: t, tailOnLeft: !flip)
+                        .frame(width: w, height: h, alignment: flip ? .trailing : .leading)
+                        .position(x: x, y: center.y)
+                        .allowsHitTesting(false)
                 }
             }
         }
@@ -226,7 +226,8 @@ public final class OverlayController {
 
     public var isTimerRunning: Bool { timer != nil }
     public var isFollowTimerRunning: Bool { followTimer != nil }
-    var shouldShowPanels: Bool { shown && model.hasVisibleContent }
+    public var shouldShowPanels: Bool { shown && model.hasVisibleContent }
+    public var hasVisiblePanels: Bool { panels.contains(where: \.isVisible) }
 
     public init(model: BuddyModel = BuddyModel()) {
         self.model = model

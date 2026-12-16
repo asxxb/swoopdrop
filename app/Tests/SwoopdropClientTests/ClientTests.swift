@@ -760,6 +760,102 @@ import Testing
         #expect(!overlay.drawing.shouldShowPanels)
     }
 
+    @MainActor @Test func emptyAndStaleTranscriptsAreIgnoredAndClearedInOneSecond() {
+        let overlay = OverlayController()
+        overlay.model.visible = false
+        overlay.show()
+        defer { overlay.hide() }
+
+        // Empty / whitespace transcripts never count as visible content or animate.
+        overlay.model.transcript("   ")
+        #expect(overlay.model.bubble == nil)
+        #expect(!overlay.model.hasVisibleContent)
+        #expect(!overlay.shouldShowPanels)
+        #expect(!overlay.hasVisiblePanels)
+        #expect(!overlay.isTimerRunning)
+
+        // Direct empty Bubble is also ignored by hasVisibleContent & isAnimating.
+        let now = BuddyModel.now
+        overlay.model.bubble = BuddyModel.Bubble(text: "", style: .transcript, start: now)
+        #expect(!overlay.model.hasVisibleContent(at: now))
+        #expect(!overlay.model.isAnimating(at: now))
+
+        // Active transcript shows panel + runs timer, then expires after 1 s and orders panel out.
+        overlay.model.transcript("click the Wi-Fi")
+        #expect(overlay.model.hasVisibleContent(at: now))
+        #expect(overlay.model.isAnimating(at: now))
+        #expect(overlay.shouldShowPanels)
+        #expect(overlay.hasVisiblePanels)
+        #expect(overlay.isTimerRunning)
+
+        let later = (overlay.model.bubble?.start ?? now) + 1.05
+        #expect(!overlay.model.hasVisibleContent(at: later))
+        #expect(!overlay.model.isAnimating(at: later))
+
+        overlay.model.expireTranscript(within: 0)
+        overlay.step()
+        #expect(overlay.model.bubble == nil)
+        #expect(!overlay.shouldShowPanels)
+        #expect(!overlay.hasVisiblePanels)
+        #expect(!overlay.isTimerRunning)
+        #expect(overlay.model.state == .idle)
+    }
+
+    @MainActor @Test func sessionClearsTranscriptOnTaskStartTaskEndErrorAndEscWhileKeepingKillSwitch() {
+        let overlay = OverlayController()
+        overlay.model.visible = false
+        overlay.show()
+        defer { overlay.hide() }
+        var cfg = SessionConfig()
+        cfg.captureEnabled = false
+        cfg.inputTap = false
+        var escapedCalls = 0
+        let s = ClientSession(config: cfg, overlay: overlay)
+        s.events.escaped = { escapedCalls += 1 }
+        s.start()
+
+        // 1. Sending spoken/typed text clears transcript.
+        overlay.model.transcript("click the Wi-Fi")
+        #expect(overlay.hasVisiblePanels)
+        s.sendSpokenText("click the Wi-Fi", pointer: CGPoint(x: 10, y: 20))
+        #expect(overlay.model.bubble == nil)
+        #expect(!overlay.hasVisiblePanels)
+
+        // 2. Task active & task done clear any transcript and return companion to idle.
+        overlay.model.transcript("click the Wi-Fi")
+        s.handle(Envelope(type: EventType.taskUpdated, ts: 0, data: ["task_id": .string("t1"), "state": .string("active"), "title": .string("click")]))
+        #expect(overlay.model.bubble == nil)
+
+        overlay.model.transcript("click the Wi-Fi")
+        s.handle(Envelope(type: EventType.labelUpdated, ts: 0, data: ["label": .string("Working")]))
+        #expect(overlay.model.bubble == nil)
+        s.handle(Envelope(type: EventType.taskUpdated, ts: 0, data: ["task_id": .string("t1"), "state": .string("done"), "title": .string("click")]))
+        s.handle(Envelope(type: EventType.labelUpdated, ts: 0, data: ["label": .string("Listening")]))
+        #expect(overlay.model.bubble == nil)
+        #expect(overlay.model.state == .idle)
+        #expect(!overlay.isTimerRunning)
+        #expect(!overlay.hasVisiblePanels)
+
+        // 3. Brain error clears transcript.
+        overlay.model.transcript("click the Wi-Fi")
+        s.handle(Envelope(type: EventType.error, ts: 0, data: ["code": .string("speech"), "message": .string("failed")]))
+        #expect(overlay.model.bubble == nil)
+        #expect(overlay.model.state == .error)
+
+        // 4. Single Esc clears transcript & ink; Esc-Esc still stops into .paused ("Stopped").
+        overlay.model.set(state: .working)
+        overlay.model.transcript("click the Wi-Fi")
+        s.escapePressed()
+        #expect(escapedCalls == 1)
+        #expect(overlay.model.bubble == nil)
+        #expect(!overlay.hasVisiblePanels)
+
+        s.userInput(.killAll)
+        #expect(s.stopped)
+        #expect(overlay.model.state == .paused)
+        #expect(overlay.model.labelText == "Stopped")
+    }
+
     @MainActor @Test func cursorFollowingDrivesLowRateTimerAndStopsWhenSettled() {
         let overlay = OverlayController()
         var cursor = Displays.pointer

@@ -87,6 +87,8 @@ public struct SessionEvents {
     public var axQuery: (AXQuery, Int, Double) -> Void = { _, _, _ in }  // (query, elements, ms)
     /// A point or ink line was shown on the overlay.
     public var guide: (GuideMark) -> Void = { _ in }
+    /// Single or double Esc was pressed.
+    public var escaped: () -> Void = {}
     public init() {}
 }
 
@@ -202,7 +204,9 @@ public final class ClientSession {
     func escapePressed() {
         stopSpeaking()
         overlay?.model.clearInk()
+        overlay?.model.clearTranscript()
         overlay?.drawing.store.clear(byUser: true)
+        events.escaped()
     }
 
     /// What this client tells the brain it can do.
@@ -476,6 +480,7 @@ public final class ClientSession {
     /// model task: the title may be model text, so it is never remembered.
     public func sendText(_ text: String, replay: Bool = false, pointer: ClientState.Point? = nil, spoken: Bool = false) {
         resumeInput()
+        overlay?.model.clearTranscript()
         send(EventType.inputTextAppend,
              InputTextAppend(text: text, replay: replay ? true : nil, pointer: pointer, spoken: spoken ? true : nil))
     }
@@ -697,8 +702,12 @@ public final class ClientSession {
                     activeTaskID = nil
                     halt(nack: nil)
                     setTaskActive(false)
+                    overlay?.model.clearTranscript()
                 } else if l.label == "Thinking" || l.label == "Working" || l.label == "Waiting for you" {
                     setTaskActive(true)
+                    overlay?.model.clearTranscript()
+                } else if l.label == "Idle" {
+                    overlay?.model.clearTranscript()
                 }
                 let mapped = MenuBarActivity(label: BuddyState(label: l.label), microphoneOpen: microphoneOpen).displayLabel
                 overlay?.model.setLabel(mapped.word, detail: l.detail)
@@ -736,7 +745,9 @@ public final class ClientSession {
             if let t = try? env.payload(TaskUpdated.self) {
                 if t.state == "active" {
                     activeTaskID = t.task_id
+                    overlay?.model.clearTranscript()
                 } else if t.state == "done" || t.state == "stopped" {
+                    overlay?.model.clearTranscript()
                     if t.task_id == activeTaskID {
                         activeTaskID = nil
                         if t.state == "done", let model = overlay?.model, model.state != .error, model.state != .idle {
@@ -754,6 +765,7 @@ public final class ClientSession {
         case EventType.error:
             if let e = try? env.payload(ErrorEvent.self) {
                 if e.code == "insert" || e.code == "bad_event" { insertPending = false }  // that Insert will not come down
+                overlay?.model.clearTranscript()
                 overlay?.model.showError(e.message)
                 events.error(e)
             }

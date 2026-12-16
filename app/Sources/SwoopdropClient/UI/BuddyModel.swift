@@ -28,6 +28,16 @@ public final class BuddyModel: ObservableObject {
         public var text: String
         public var style: Style
         public var start: Double
+        public var expiresAt: Double?
+        public var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+        public init(text: String, style: Style, start: Double, expiresAt: Double? = nil) {
+            self.text = text
+            self.style = style
+            self.start = start
+            self.expiresAt = expiresAt
+        }
+
         /// Characters visible at `time` (type-on 22 ms per char, capped 0.9 s).
         public func visible(at time: Double) -> Int {
             guard style == .say else { return text.count }
@@ -35,7 +45,9 @@ public final class BuddyModel: ObservableObject {
             return min(text.count, max(0, Int((time - start) / per)))
         }
         public func expired(at time: Double) -> Bool {
-            guard style == .say else { return false }
+            if isEmpty { return true }
+            if let expiresAt, time > expiresAt { return true }
+            if style == .transcript { return time > start + 1.0 }
             let typed = min(0.9, 0.022 * Double(text.count))
             let words = Double(text.split(separator: " ").count)
             return time > start + typed + 3 + 0.04 * words + Theme.Duration.slow
@@ -142,8 +154,16 @@ public final class BuddyModel: ObservableObject {
     var rawLevel: Double = 0
 
     /// True when the overlay panel actually has something to draw on screen.
-    public var hasVisibleContent: Bool {
-        visible || !ink.isEmpty || !pose.trail.isEmpty || ripple != nil
+    /// Empty or stale transcripts never count.
+    public var hasVisibleContent: Bool { hasVisibleContent(at: Self.now) }
+
+    public func hasActiveBubble(at t: Double = BuddyModel.now) -> Bool {
+        guard let b = bubble else { return false }
+        return !b.isEmpty && !b.expired(at: t)
+    }
+
+    public func hasVisibleContent(at t: Double) -> Bool {
+        visible || hasActiveBubble(at: t) || !ink.isEmpty || !pose.trail.isEmpty || ripple != nil
     }
 
     /// True while the companion has active 60 Hz motion, timed effects, or a live animated state.
@@ -152,7 +172,7 @@ public final class BuddyModel: ObservableObject {
     public func isAnimating(at t: Double) -> Bool {
         if flight != nil || tracePath != nil || !landing.isEmpty { return true }
         if ripple != nil || burstStart != nil || errorStart != nil || stateReset != nil { return true }
-        if confirm != nil || bubble != nil || !ink.isEmpty || holdUntil != nil { return true }
+        if confirm != nil || hasActiveBubble(at: t) || !ink.isEmpty || holdUntil != nil { return true }
         if rawLevel > 0.002 || micLevel > 0.002 { return true }
         if state == .listening || state == .thinking { return true }
         return false
@@ -190,9 +210,13 @@ public final class BuddyModel: ObservableObject {
         errorStart = s == .error ? Self.now : nil
         if s == .done {
             burstStart = Self.now
+            clearTranscript()
         } else if s == .idle {
             if burstStart != nil { burstStart = nil }
             if pillRect != nil { pillRect = nil }
+            clearTranscript()
+        } else if s == .error {
+            clearTranscript()
         }
         stateReset = (s == .error || s == .done) ? Self.now + 4 : nil
         if s != .waiting, let c = confirm {
@@ -207,11 +231,34 @@ public final class BuddyModel: ObservableObject {
     public func showError(_ text: String) { set(state: .error, text: String(text.prefix(40))) }
 
     public func say(_ text: String) {
-        bubble = Bubble(text: text, style: .say, start: Self.now)
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        bubble = Bubble(text: clean, style: .say, start: Self.now)
         onNeedStep?()
     }
+
     public func transcript(_ text: String) {
-        bubble = Bubble(text: text, style: .transcript, start: Self.now)
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else {
+            clearTranscript()
+            return
+        }
+        bubble = Bubble(text: clean, style: .transcript, start: Self.now)
+        onNeedStep?()
+    }
+
+    /// Arm an upper bound (default 1 s) for an in-flight transcript to clear.
+    public func expireTranscript(within seconds: Double = 1.0) {
+        guard var b = bubble, b.style == .transcript else { return }
+        let deadline = Self.now + max(0, seconds)
+        b.expiresAt = b.expiresAt.map { min($0, deadline) } ?? deadline
+        bubble = b
+        onNeedStep?()
+    }
+
+    public func clearTranscript() {
+        guard bubble?.style == .transcript || bubble?.isEmpty == true else { return }
+        bubble = nil
         onNeedStep?()
     }
 
@@ -418,7 +465,7 @@ public final class BuddyModel: ObservableObject {
         if let b = burstStart, t - b > 0.7 { burstStart = nil }
         if p != pose { pose = p }
         let countingConfirm = confirm.map { $0.hoverStart == nil } ?? false
-        let needsEffectTime = !ink.isEmpty || ripple != nil || burstStart != nil || bubble != nil
+        let needsEffectTime = !ink.isEmpty || ripple != nil || burstStart != nil || hasActiveBubble(at: t)
             || countingConfirm || state == .listening || state == .thinking
         if needsEffectTime && effectTime != t { effectTime = t }
     }

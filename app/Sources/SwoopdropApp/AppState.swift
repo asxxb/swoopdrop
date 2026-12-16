@@ -708,6 +708,7 @@ final class AppState: ObservableObject {
             if e.code == "insert" || e.code == "bad_event" { self?.insertFinished(ok: false, dryRun: false) }
         }
         s.events.clock = { [weak self] c in self?.clock(c) }
+        s.events.escaped = { [weak self] in self?.cancelListening() }
         s.events.log = { NSLog("Swoopdrop: %@", $0) }
         status = .connecting
         session = s
@@ -720,6 +721,7 @@ final class AppState: ObservableObject {
     func ask(_ text: String, replay: Bool = false) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
+        overlay.model.clearTranscript()
         if let session, status == .connected, disclosureAccepted {
             session.sendText(t, replay: replay)  // also resumes input after a stop
         } else {
@@ -787,7 +789,27 @@ final class AppState: ObservableObject {
 
     func stop() {
         pendingText.removeAll()  // a request still waiting for the brain is dropped too
+        cancelListening()
         session?.userStop()
+    }
+
+    func cancelListening() {
+        overlay.model.clearTranscript()
+        let wasListening = listening
+        if listening {
+            listening = false
+            session?.microphoneOpen = false
+            overlay.model.setMicLevel(0)
+        }
+        if overlay.model.state == .listening || overlay.model.state == .thinking {
+            overlay.model.set(state: .idle, text: "")
+        }
+        guard wasListening else { return }
+        let rec = speechRecognizer
+        Task { @MainActor [weak self] in
+            _ = await rec.stop()
+            self?.overlay.model.clearTranscript()
+        }
     }
 
     /// Push to talk: hold ⌃Space. Uses macOS on-device speech recognition;
@@ -836,18 +858,22 @@ final class AppState: ObservableObject {
             self.listening = false
             self.session?.microphoneOpen = false
             self.overlay.model.setMicLevel(0)
+            self.overlay.model.clearTranscript()
             Task { @MainActor in
                 _ = await self.speechRecognizer.stop()
+                self.overlay.model.clearTranscript()
                 self.overlay.model.showError(msg)
             }
         }
         speechRecognizer.deviceID = chosenMicrophone
+        overlay.model.clearTranscript()
         do {
             try speechRecognizer.start(language: voiceLanguage)
             listening = true
             session?.microphoneOpen = true
             overlay.model.set(state: .listening)
         } catch {
+            overlay.model.clearTranscript()
             overlay.model.showError(error.localizedDescription)
         }
     }
@@ -860,9 +886,11 @@ final class AppState: ObservableObject {
         session?.microphoneOpen = false
         overlay.model.setMicLevel(0)
         overlay.model.set(state: .thinking)
+        overlay.model.expireTranscript(within: 1.0)
         Task { @MainActor [weak self] in
             guard let self else { return }
             let transcript = await self.speechRecognizer.stop()
+            self.overlay.model.clearTranscript()
             let clean = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !clean.isEmpty else {
                 self.overlay.model.showError("No speech heard")

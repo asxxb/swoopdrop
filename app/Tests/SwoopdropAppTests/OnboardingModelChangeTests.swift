@@ -168,6 +168,7 @@ final class StubSpeechTranscriber: SpeechTranscribing {
     }
     #expect(fake.stopCalls == 1)
     #expect(!fake.running)
+    #expect(state.overlay.model.bubble == nil)
     #expect(state.pendingText.count == 1)
     #expect(try #require(state.pendingText.first) == PendingText(
         text: "click Wi-Fi",
@@ -260,4 +261,84 @@ final class StubSpeechTranscriber: SpeechTranscribing {
     // .notDetermined shows "Allow" and no open-Settings guidance.
     #expect(SettingsView.speechButtonTitle(for: .notDetermined) == "Allow")
     #expect(SettingsView.speechSettingsGuidance(for: .notDetermined) == nil)
+}
+
+@MainActor
+@Test func staleTranscriptClearsAndPanelHidesAfterSpokenCommandErrorAndEsc() async {
+    let state = onboardingState()
+    state.quietSessions = true
+    state.status = .off
+    state.followCursor = false
+    state.overlay.model.followPointer = false
+    state.overlay.model.visible = false  // isolate transcript panel visibility
+    state.overlay.show()
+    defer {
+        state.session?.close()
+        state.overlay.hide()
+    }
+    state.speechPermission = SpeechRecognitionPermission(readStatus: { .authorized }, request: { .authorized })
+
+    let fake = StubSpeechTranscriber()
+    fake.finalText = "click the Wi-Fi"
+    state.speechRecognizer = fake
+
+    // 1. After a spoken command: transcript clears, timer stops, panel hides; later typed task leaves it empty.
+    state.startListening()
+    fake.onPartial?("click the Wi-Fi")
+    #expect(state.overlay.model.bubble?.text == "click the Wi-Fi")
+    #expect(state.overlay.shouldShowPanels)
+    #expect(state.overlay.hasVisiblePanels)
+    #expect(state.overlay.isTimerRunning)
+
+    state.stopListening()
+    for _ in 0..<40 where state.pendingText.isEmpty {
+        try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+    #expect(state.overlay.model.bubble == nil)
+    #expect(!state.overlay.shouldShowPanels)
+    #expect(!state.overlay.hasVisiblePanels)
+
+    // Simulated completion of the task returns companion to idle and stops timer.
+    state.overlay.model.set(state: .working)
+    state.ask("open Safari")
+    state.overlay.model.set(state: .done)
+    state.overlay.model.set(state: .idle, text: "")
+    #expect(state.overlay.model.bubble == nil)
+    #expect(state.overlay.model.state == .idle)
+    #expect(!state.overlay.isTimerRunning)
+    #expect(!state.overlay.hasVisiblePanels)
+
+    // 2. After recognition error: transcript is cleared immediately, panel hides, settles to idle cleanly.
+    let errFake = StubSpeechTranscriber()
+    state.speechRecognizer = errFake
+    state.startListening()
+    errFake.onPartial?("click the Wi-Fi")
+    #expect(state.overlay.hasVisiblePanels)
+    errFake.onError?("recognition failed")
+    for _ in 0..<40 where errFake.stopCalls == 0 {
+        try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+    try? await Task.sleep(nanoseconds: 10_000_000)
+    #expect(state.overlay.model.bubble == nil)
+    #expect(!state.overlay.shouldShowPanels)
+    #expect(!state.overlay.hasVisiblePanels)
+    state.overlay.model.set(state: .idle, text: "")
+    #expect(!state.overlay.isTimerRunning)
+
+    // 3. After Esc: transcript is cleared, recognizer stopped, companion returns to idle, timer stops, panel hides.
+    let escFake = StubSpeechTranscriber()
+    state.speechRecognizer = escFake
+    state.startListening()
+    escFake.onPartial?("click the Wi-Fi")
+    #expect(state.overlay.model.bubble?.text == "click the Wi-Fi")
+    #expect(state.overlay.hasVisiblePanels)
+    state.cancelListening()
+    for _ in 0..<40 where escFake.stopCalls == 0 {
+        try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+    #expect(state.overlay.model.bubble == nil)
+    #expect(state.overlay.model.state == .idle)
+    #expect(!state.overlay.isTimerRunning)
+    #expect(!state.overlay.shouldShowPanels)
+    #expect(!state.overlay.hasVisiblePanels)
 }
