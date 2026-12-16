@@ -76,7 +76,7 @@ let expectedLabels: [OnboardingStep: [String]] = [
              "Model name", "Refresh models", "Just looking? Use the Demo model", "Back", "Skip", "Continue"],
     .share: ["Step 2 of 6: What is sent", "What is sent, and to whom", "Swoopdrop sends your screen",
              "Share: Whole screen", "Share: Private mode: one app", "Back", "I understand"],
-    .permissions: ["Let Swoopdrop see, hear and act", "Accessibility: ", "Screen Recording: ", "Microphone: ", "Back", "Continue"],
+    .permissions: ["Let Swoopdrop see, hear and act", "Accessibility: ", "Screen Recording: ", "Microphone: ", "Speech Recognition: ", "Back", "Continue"],
     .voice: ["Talk to it", "to talk, in any app", "On-device Speech Recognition",
              "Also speak replies", "Play a test reply", "Skip", "Continue"],
     .modes: ["How it works with you", "Background", "Guide", "Private mode", "Press Escape twice to stop everything",
@@ -117,4 +117,19 @@ let expectedLabels: [OnboardingStep: [String]] = [
     let state = onboardingState()
     let entries = await spoken(.share, state)
     #expect(entries.contains { $0.label == state.disclosureText })
+}
+
+@Test func infoPlistDeclaresSpeechRecognitionUsageDescription() throws {
+    var dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    for _ in 0..<6 {
+        let candidate = dir.appendingPathComponent("app/Resources/Swoopdrop-Info.plist")
+        if FileManager.default.fileExists(atPath: candidate.path) {
+            let plist = try #require(NSDictionary(contentsOf: candidate) as? [String: Any])
+            let desc = try #require(plist["NSSpeechRecognitionUsageDescription"] as? String)
+            #expect(!desc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            return
+        }
+        dir = dir.deletingLastPathComponent()
+    }
+    Issue.record("Swoopdrop-Info.plist not found")
 }

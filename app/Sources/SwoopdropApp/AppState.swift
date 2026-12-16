@@ -4,6 +4,7 @@ import Combine
 import SwoopdropClient
 import SwoopdropCore
 import Security
+import Speech
 
 /// One executed line and its six clocks (ms), for the popover and History.
 struct Step: Identifiable, Codable, Equatable {
@@ -1071,6 +1072,11 @@ final class PermissionsModel: ObservableObject {
         case "Privacy_Microphone":
             if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
                 AVCaptureDevice.requestAccess(for: .audio) { _ in }
+                return
+            }
+        case "Privacy_SpeechRecognition":
+            if SFSpeechRecognizer.authorizationStatus() == .notDetermined {
+                SFSpeechRecognizer.requestAuthorization { _ in }
                 return
             }
         case "Privacy_ScreenCapture":

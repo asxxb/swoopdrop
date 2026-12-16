@@ -15,6 +15,7 @@ struct OnboardingView: View {
     @ObservedObject var state: AppState
     @StateObject var perms = PermissionsModel()
     @StateObject var mic = MicrophonePermission()
+    @StateObject var speech = SpeechRecognitionPermission()
     @State var flow: OnboardingFlow
     @State var keyDraft = KeychainDraft()
     @State var apps: [String] = []
@@ -27,7 +28,7 @@ struct OnboardingView: View {
     @Environment(\.onboardingStatic) var isStatic
     @ScaledMetric(relativeTo: .largeTitle) var titleSize: CGFloat = 32
     @ScaledMetric(relativeTo: .title3) var subtitleSize: CGFloat = 16
-    /// Screenshots only: Accessibility, Screen Recording, Microphone as shown.
+    /// Screenshots only: Accessibility, Screen Recording, Microphone, Speech Recognition as shown.
     var previewGrants: [Bool]?
     var finish: () -> Void
 
@@ -60,6 +61,7 @@ struct OnboardingView: View {
         .onAppear {
             perms.poll()
             mic.refresh()
+            speech.refresh()
             apps = SettingsView.appChoices(state.privateApp)
             launchAtLogin = state.loginItem.isOn
             launchNote = state.loginItem.note
@@ -73,6 +75,7 @@ struct OnboardingView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             guard perms.window?.isVisible == true else { return }
             mic.refresh()
+            speech.refresh()
             perms.refresh()
         }
     }
@@ -172,8 +175,8 @@ struct OnboardingView: View {
         }
     }
 
-    /// The model page carries the most; its sky band is shorter.
-    var heroHeight: CGFloat { flow.step == .model ? 124 : Self.heroHeight }
+    /// The model and permissions pages carry the most; their sky band is shorter.
+    var heroHeight: CGFloat { (flow.step == .model || flow.step == .permissions) ? 124 : Self.heroHeight }
 
     var stepPage: some View {
         VStack(spacing: 0) {
@@ -507,10 +510,14 @@ struct OnboardingView: View {
     var axGranted: Bool { previewGrants?[0] ?? perms.accessibility }
     var screenGranted: Bool { previewGrants?[1] ?? perms.screen }
     var micGranted: Bool { previewGrants?[2] ?? (mic.status == .authorized) }
-    var grantedCount: Int { [axGranted, screenGranted, micGranted].filter { $0 }.count }
+    var speechGranted: Bool {
+        if let previewGrants { return previewGrants.count > 3 ? previewGrants[3] : (previewGrants.last ?? false) }
+        return speech.status == .authorized
+    }
+    var grantedCount: Int { [axGranted, screenGranted, micGranted, speechGranted].filter { $0 }.count }
 
     @ViewBuilder var permissionsStep: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             permissionRow(icon: "hand.tap.fill", name: "Accessibility",
                           why: "Press buttons and type for you. Stops the moment you touch the mouse.",
                           granted: axGranted, button: "Open Settings") {
@@ -528,15 +535,30 @@ struct OnboardingView: View {
                 Task { await mic.resolve { PermissionsModel.open("Privacy_Microphone") } }
             }
             .disabled(mic.requesting)
+            permissionRow(icon: "waveform", name: "Speech Recognition",
+                          why: "Turn your voice into text on this Mac.",
+                          note: speechNote,
+                          granted: speechGranted, button: speech.status == .notDetermined ? "Allow" : "Open Settings") {
+                Task { await speech.resolve { PermissionsModel.open("Privacy_SpeechRecognition") } }
+            }
+            .disabled(speech.requesting)
         }
         Text("Not now? Continue, and turn them on later in Settings > Privacy.")
-            .font(.callout).foregroundStyle(OB.ink2).padding(.top, 12)
+            .font(.callout).foregroundStyle(OB.ink2).padding(.top, 10)
     }
 
     var micNote: String? {
         switch mic.status {
         case .denied: return "Turn on Swoopdrop in Privacy & Security > Microphone."
         case .restricted: return "Your Mac restricts microphone access."
+        default: return nil
+        }
+    }
+
+    var speechNote: String? {
+        switch speech.status {
+        case .denied: return "Turn on Swoopdrop in Privacy & Security > Speech Recognition."
+        case .restricted: return "Your Mac restricts speech recognition."
         default: return nil
         }
     }
@@ -564,7 +586,7 @@ struct OnboardingView: View {
                                hint: button == "Allow" ? "macOS asks you once" : "Opens Privacy & Security > \(name). Turn on Swoopdrop there.")
             }
         }
-        .padding(14)
+        .padding(flow.step == .permissions ? 11 : 14)
         .background(RoundedRectangle(cornerRadius: 14).fill(OB.card))
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(granted ? OB.ok : OB.line, lineWidth: granted ? 1.5 : 1))
     }
@@ -592,6 +614,10 @@ struct OnboardingView: View {
                     .font(.system(.body, weight: .semibold)).foregroundStyle(OB.ink)
                 Text("Apple Speech turns speech into text on this Mac. No audio or API key is sent anywhere; only the transcribed text of your request goes to the model.")
                     .font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
+                if !isStatic && !OnDeviceSpeechRecognizer.isOnDeviceSupported(language: state.voiceLanguage) {
+                    Text(OnDeviceSpeechError.onDeviceUnsupported(OnDeviceSpeechRecognizer.languageLabel(for: state.voiceLanguage)).localizedDescription)
+                        .font(.callout).foregroundStyle(OB.ink).fixedSize(horizontal: false, vertical: true)
+                }
             }
             .accessibilityElement(children: .combine)
             .obLabel("On-device Speech Recognition. Apple Speech turns speech into text on this Mac.")
@@ -632,7 +658,7 @@ struct OnboardingView: View {
                          hint: "Sends only one app's windows instead of the whole screen")
                 if state.captureMode == .app { privateAppRow }
             }
-            .padding(14)
+            .padding(flow.step == .permissions ? 11 : 14)
             .background(RoundedRectangle(cornerRadius: 14).fill(OB.card))
             VStack(alignment: .leading, spacing: 10) {
                 safetyRow(lead: HStack(spacing: 6) { OBKeycap(text: "esc"); OBKeycap(text: "esc") },
@@ -692,7 +718,7 @@ struct OnboardingView: View {
                 OBSwitch(title: "Remember my recent tasks", detail: "Kept on this Mac. A short summary goes with each request.",
                          isOn: $state.companion.memoryEnabled, hint: "Memory of your recent tasks and stated preferences")
             }
-            .padding(14)
+            .padding(flow.step == .permissions ? 11 : 14)
             .background(RoundedRectangle(cornerRadius: 14).fill(OB.card))
             openLine
             Label("You can change all of this in Settings.", systemImage: "gearshape.fill")

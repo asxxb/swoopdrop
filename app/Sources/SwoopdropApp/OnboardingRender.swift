@@ -14,8 +14,8 @@ enum OnboardingRender {
         let step: OnboardingStep
         var guide: GuidePhase = .idle
         var setup: (AppState) -> Void = { _ in }
-        /// Accessibility, Screen Recording, Microphone; nil = this Mac's real state.
-        var grants: [Bool]? = [true, false, false]
+        /// Accessibility, Screen Recording, Microphone, Speech Recognition; nil = this Mac's real state.
+        var grants: [Bool]? = [true, false, false, false]
     }
 
     nonisolated static func step(named n: String) -> OnboardingStep {

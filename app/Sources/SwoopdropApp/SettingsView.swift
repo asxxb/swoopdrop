@@ -23,6 +23,7 @@ struct SettingsView: View {
     @ObservedObject var state: AppState
     @State var pane: Pane? = .general
     @StateObject var mic = MicrophonePermission()
+    @StateObject var speech = SpeechRecognitionPermission()
     @StateObject var perms = PermissionsModel()
     @State var settingsWindow: NSWindow?
     @State var privacyVisible = false
@@ -324,17 +325,31 @@ struct SettingsView: View {
                     Task { await mic.resolve { PermissionsModel.open("Privacy_Microphone") } }
                 }
                 .disabled(mic.requesting)
+                permissionRow("Speech Recognition", speech.status == .authorized,
+                              button: speech.status == .notDetermined ? "Allow" : "Open") {
+                    Task { await speech.resolve { PermissionsModel.open("Privacy_SpeechRecognition") } }
+                }
+                .disabled(speech.requesting)
+                if speech.status == .denied {
+                    Text("Speech Recognition is turned off. Turn on Swoopdrop in System Settings > Privacy & Security > Speech Recognition.")
+                        .font(T.callout).foregroundStyle(P.ink2)
+                } else if speech.status == .restricted {
+                    Text("Your Mac restricts speech recognition.")
+                        .font(T.callout).foregroundStyle(P.ink2)
+                }
             }
             .onAppear {
                 privacyVisible = true
                 perms.refresh()
                 mic.refresh()
+                speech.refresh()
             }
             .onDisappear { privacyVisible = false }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 guard privacyVisible, settingsWindow?.isVisible != false else { return }
                 perms.refresh()
                 mic.refresh()
+                speech.refresh()
             }
         }
     }
@@ -419,6 +434,10 @@ struct SettingsView: View {
                 }
                 Text("The language you speak. Used by on-device speech recognition and named in the model prompt.")
                     .font(T.callout).foregroundStyle(P.ink2)
+                if !OnDeviceSpeechRecognizer.isOnDeviceSupported(language: state.voiceLanguage) {
+                    Text(OnDeviceSpeechError.onDeviceUnsupported(OnDeviceSpeechRecognizer.languageLabel(for: state.voiceLanguage)).localizedDescription)
+                        .font(T.callout).foregroundStyle(P.ink)
+                }
             }
             Section(header: FormHeader("Spoken replies")) {
                 Toggle(isOn: $state.voiceOn) {

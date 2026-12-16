@@ -36,6 +36,8 @@
 	<string>Swoopdrop looks at your screen so it can see what you ask about and check its own work.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Swoopdrop listens while you hold the talk key so you can ask for things with your voice.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Swoopdrop transcribes your voice on this Mac with Apple Speech. Audio never leaves your Mac.</string>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Swoopdrop uses Apple Events to control apps on your Mac when you ask it to.</string>
 	<key>NSAccessibilityUsageDescription</key>

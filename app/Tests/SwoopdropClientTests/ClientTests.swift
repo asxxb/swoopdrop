@@ -451,6 +451,39 @@ import Testing
         }
     }
 
+    @Test @MainActor func firstSpeechRecognitionClickRequestsAccessAndUpdatesStatus() async {
+        for answer in [SFSpeechRecognizerAuthorizationStatus.authorized, .denied] {
+            var current = SFSpeechRecognizerAuthorizationStatus.notDetermined
+            var prompts = 0
+            let speech = SpeechRecognitionPermission(readStatus: { current }, request: {
+                prompts += 1
+                current = answer
+                return answer
+            })
+            #expect(prompts == 0)
+            await speech.resolve { Issue.record("Settings opened before the first speech request") }
+            #expect(prompts == 1)
+            #expect(speech.status == answer)
+            #expect(!speech.requesting)
+        }
+    }
+
+    @Test @MainActor func existingSpeechRecognitionDecisionOpensSettingsAndRefreshes() async {
+        for initial in [SFSpeechRecognizerAuthorizationStatus.denied, .restricted, .authorized] {
+            var current = initial
+            var opened = false
+            let speech = SpeechRecognitionPermission(readStatus: { current }, request: {
+                Issue.record("macOS already has a speech recognition decision")
+                return .denied
+            })
+            await speech.resolve { opened = true }
+            #expect(opened)
+            current = .authorized
+            speech.refresh()
+            #expect(speech.status == .authorized)
+        }
+    }
+
     // MARK: Audio with generated buffers
 
     func sine(_ freq: Double, rate: Double, seconds: Double, amp: Float) -> AVAudioPCMBuffer {
