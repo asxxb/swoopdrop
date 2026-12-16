@@ -49,6 +49,27 @@ from ..platforms import resolve_platform
 from .prompt import build_context, system_prompt
 
 DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
+_SINGLE_ACTION_RE = re.compile(
+    r"^(click|tap|press|toggle|switch|check|uncheck|enable|disable|select|hit|open|close|focus|hover|"
+    r"right[- ]click|double[- ]click)\b"
+)
+_MULTI_ACTION_RE = re.compile(
+    r"[,;\n]|\b(and|then|after|before|until|while|wizard|find|search|all|every|through|finish|complete|"
+    r"fill|log\s*in|sign\s*in|submit)\b"
+)
+
+
+def is_single_action_task(task: str) -> bool:
+    """True for a single imperative UI action such as 'click Wi-Fi' or 'press return'."""
+    s = " ".join(task.strip().lower().split())
+    for prefix in ("please ", "can you ", "could you ", "just "):
+        if s.startswith(prefix):
+            s = s[len(prefix) :].lstrip()
+    if not s or len(s.split()) > 12:
+        return False
+    if _MULTI_ACTION_RE.search(s):
+        return False
+    return bool(_SINGLE_ACTION_RE.match(s))
 
 
 @dataclass
@@ -241,6 +262,9 @@ class Brain:
         self._watchers: list[asyncio.Task] = []  # app-response clocks, outlive their turn
         self._hold: asyncio.Event | None = None  # set = the next turn's commands may run
         self._turn_mutated = False
+        self._turn_mutating_count = 0
+        self._turn_failed = False
+        self._turn_verified_change = False
         self._inspected = False  # guide: this turn asked to inspect, so another turn follows
         self._showed = False  # guide: this turn had a line that was not refused
         self._refused_turn = False  # background: a global shortcut was refused, skip the rest of the turn
@@ -552,6 +576,7 @@ class Brain:
             timing.extra["risk_ms"] = round(verdict.decision_ms or 0, 1)
             timing.extra["risk_backend"] = verdict.backend
         if verdict.action == "deny":
+            self._turn_failed = True
             if cmd.verb in draw.ALL_DRAW_VERBS:
                 self.draw_budget.release(cmd)
             timing.dispatched_t = self.clock.now()
@@ -576,8 +601,11 @@ class Brain:
             self._record_click_stagnation(cmd, changed)
             if not changed:
                 click_failed = True
+                self._turn_failed = True
                 timing.extra["step_failed"] = True
                 status = "failed: screen did not change"
+            else:
+                self._turn_verified_change = True
         elif res.error is None and not self.cfg.dry_run and cmd.verb in MUTATING:
             self._last_click_sig = None
             self._click_stagnation = 0
@@ -586,6 +614,7 @@ class Brain:
         if cmd.verb == "open" and res.error is None:
             self._opened = cmd.args["text"]
         if res.error:
+            self._turn_failed = True
             timing.extra["error"] = res.error
             if cmd.verb in draw.ALL_DRAW_VERBS:
                 self.draw_budget.release(cmd)  # not on screen: its kept slot is free
@@ -755,6 +784,7 @@ class Brain:
                 await self._dispatch(cmd, timing, frame, assessment)
                 if cmd.verb in MUTATING and timing.extra.get("verdict") != "deny":
                     self._turn_mutated = True
+                    self._turn_mutating_count += 1
                 if not self.cfg.dry_run and cmd.verb in MUTATING:
                     w = asyncio.create_task(self._watch_app_response(timing))
                     watchers.append(w)
@@ -1055,6 +1085,36 @@ class Brain:
         self.print(f"early step_done p={answers[0].probability:.2f} ({answers[0].latency_ms:.0f} ms)")
         return answers[0].probability
 
+    async def _finish_verified_single_action(self, turn: int, changes0: int | None, result: RunResult) -> bool:
+        """Finish a single-action task after one verified successful action without further turns."""
+        if (
+            self.cfg.dry_run
+            or self.cfg.guide
+            or self.cfg.early_done_threshold is None
+            or self._done_summary is not None
+            or self._refused_turn
+            or self._turn_failed
+            or not self._turn_mutated
+            or self._turn_mutating_count != 1
+            or not is_single_action_task(self.task)
+        ):
+            return False
+        moved = self._turn_verified_change or (
+            changes0 is not None and getattr(self.ring, "changes", changes0) > changes0
+        )
+        if not moved or self._app_check() is not None:
+            return False
+        p: float | None = None
+        if self.decider is not None:
+            p = await self._early_done()
+            if p is None or p < self.cfg.done_threshold:
+                return False
+        self._log("single_action_done", turn=turn, p=p)
+        result.status = "done"
+        result.verified_p = p
+        result.summary = self._turn_actions[0] if self._turn_actions else self.task
+        return True
+
     async def _verify_done(self, summary: str) -> float | None:
         await self._settle()  # the done turn may have acted: judge the frame that shows it
         if why := self._app_check():
@@ -1135,6 +1195,9 @@ class Brain:
                 self._hold = asyncio.Event()
                 early = asyncio.create_task(self._early_done())
             self._turn_mutated = False
+            self._turn_mutating_count = 0
+            self._turn_failed = False
+            self._turn_verified_change = False
             self._inspected = self._showed = self._refused_turn = False
             self._turn_verbs = set()
             self._turn_actions, self._repeat_blocked = [], 0
@@ -1215,6 +1278,8 @@ class Brain:
                 break
             # Let the screen react before the next observation.
             await self._settle()
+            if await self._finish_verified_single_action(turn, changes0, result):
+                break
             if self._after_repeat(changes0):
                 result.status = "stuck"
                 result.error = (

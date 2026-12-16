@@ -523,3 +523,35 @@ def test_done_command_does_not_emit_working_and_returns_to_listening(monkeypatch
                 assert labels == ["Thinking", "Working", "Listening"], (mode, labels)
 
     asyncio.run(run())
+
+
+def test_session_click_wifi_single_action_finishes_without_done_line(monkeypatch):
+    """Plain phrasing 'click Wi-Fi' (no 'then say done') finishes after one verified click and returns to Listening."""
+    from swoopdrop.providers.fake import FakeProvider
+
+    planner = FakeProvider(script=["click 60 48\n", "click 60 48\n"])
+    monkeypatch.setattr("swoopdrop.server.session.get_provider", lambda *_: planner)
+    monkeypatch.setattr("swoopdrop.server.dispatch.scripted", lambda *_: False)
+    monkeypatch.setattr("swoopdrop.server.session.scripted", lambda *_: False)
+
+    async def run():
+        async with client("drive", drive_consent=True) as (ws, s):
+            await send(ws, "input.text.append", text="click Wi-Fi")
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c["line"] == "click 60 48"
+            await ack(ws, c)
+            # Push a changed frame around the click so regional click verification succeeds.
+            await asyncio.sleep(0.02)
+            await ws.send(frame(18, color="black"))
+            labels = []
+            done_task = False
+            while not (done_task and labels and labels[-1] == "Listening"):
+                ev = json.loads(await asyncio.wait_for(ws.recv(), 5))
+                if ev["type"] == "computer.label.updated":
+                    labels.append(ev["data"]["label"])
+                elif ev["type"] == "task.updated" and ev["data"].get("state") == "done":
+                    done_task = True
+            assert len(planner.calls) == 1
+            assert labels[-1] == "Listening"
+
+    asyncio.run(run())

@@ -520,3 +520,54 @@ def test_scrolling_that_changes_nothing_is_stuck():
     brain, provider, backend, _ = _live("scroll 640 400 0 500\n")
     result = asyncio.run(brain.run("find the pricing table"))
     assert result.status == "stuck" and result.turns == 3
+
+
+def test_prompt_requires_done_after_goal_satisfying_and_single_action_turns():
+    from swoopdrop.brain.prompt import system_prompt
+
+    for p_kwargs in ({}, {"platform": "macos", "app_client": True, "elements": True}):
+        p = system_prompt(**p_kwargs)
+        assert "When the goal is satisfied after the last action, you must end the reply with done" in p
+        assert "For single-action tasks" in p and "in that same turn" in p
+
+
+def test_single_action_task_click_wifi_finishes_in_one_turn_when_verified():
+    from swoopdrop.decide.local import LocalDecider
+
+    # Model omits `done` on Turn 1 for plain phrasing "click Wi-Fi", but the
+    # click changes the screen cleanly -> finishes in 1 turn with no further turns.
+    brain, provider, backend, _ = make(
+        ["click 361 227\n", "click 361 227\n"],
+        decider=LocalDecider(),
+        dry_run=False,
+        app_response_timeout_s=0.05,
+        click_verify_timeout_s=0.1,
+    )
+    _screen_moves_after_each_action(brain)
+    result = asyncio.run(brain.run("click Wi-Fi"))
+    assert result.status == "done" and result.turns == 1
+    assert len(provider.calls) == 1 and _clicks(backend) == 1
+
+    # Without a verified screen change, it does not claim done prematurely and
+    # still triggers the stagnation guard on repeat.
+    fail_brain, fail_provider, fail_backend, _ = make(
+        ["click 361 227\n", "click 361 227\n"],
+        decider=LocalDecider(),
+        dry_run=False,
+        app_response_timeout_s=0.01,
+        click_verify_timeout_s=0.01,
+    )
+    fail_res = asyncio.run(fail_brain.run("click Wi-Fi"))
+    assert fail_res.status == "stuck" and fail_res.turns == 2
+    assert fail_res.error == "the click had no effect"
+
+
+def test_multi_step_phrasing_does_not_early_finish_as_single_action():
+    from swoopdrop.brain.loop import is_single_action_task
+
+    assert is_single_action_task("click Wi-Fi")
+    assert is_single_action_task("Click on the Gmail tab")
+    assert is_single_action_task("please press return")
+    assert not is_single_action_task("click Wi-Fi and connect to Home")
+    assert not is_single_action_task("open Settings, then click Wi-Fi")
+    assert not is_single_action_task("finish the setup wizard")
