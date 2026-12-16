@@ -19,19 +19,19 @@ public struct DropShape: Shape {
     }
 }
 
-/// Inner glyph: pause bars, check or "!".
+/// Inner glyph for states that don't have a cursor-native badge: pause bars, check or "!".
 struct BuddyGlyph: View {
     let state: BuddyState
     var body: some View {
         Group {
             switch state {
             case .paused, .waiting:
-                HStack(spacing: 2.2) {
-                    RoundedRectangle(cornerRadius: 0.8).frame(width: 2.2, height: 7)
-                    RoundedRectangle(cornerRadius: 0.8).frame(width: 2.2, height: 7)
+                HStack(spacing: 2) {
+                    RoundedRectangle(cornerRadius: 0.7).frame(width: 2, height: 6.5)
+                    RoundedRectangle(cornerRadius: 0.7).frame(width: 2, height: 6.5)
                 }
             case .error:
-                Text("!").font(.system(size: 10, weight: .heavy))
+                Text("!").font(.system(size: 9.5, weight: .heavy))
             case .done:
                 Image(systemName: "checkmark").font(.system(size: 7.5, weight: .heavy))
             default:
@@ -39,101 +39,133 @@ struct BuddyGlyph: View {
             }
         }
         .foregroundStyle(.white)
-        .position(x: 16, y: 16)
+        .shadow(color: .black.opacity(0.65), radius: 1.5)
+        .position(x: Theme.Buddy.size * 0.44, y: Theme.Buddy.height * 0.48)
         .transition(.scale.combined(with: .opacity))
     }
 }
 
-/// The companion body with its state effects. 28 x 28, tip at (3, 3).
+/// The companion view driven by `SwoopCursor` and the overlay clock.
+/// Tip sits at `SwoopCursorShape.tip(width: Theme.Buddy.size)`.
 public struct BuddyView: View {
     public let state: BuddyState
+    public var actionCue: BuddyModel.ActionCue? = nil
+    public var confirming: Bool = false
     public var micLevel: Double = 0
     public var time: Double = 0
-    public var breath: Double = 0
+    public var clickPhase: Double? = nil
     public var burst: Double? = nil  // seconds since a done burst started
 
-    public init(state: BuddyState, micLevel: Double = 0, time: Double = 0, breath: Double = 0, burst: Double? = nil) {
+    @Environment(\.accessibilityReduceMotion) private var envReduceMotion
+    @Environment(\.colorSchemeContrast) private var envContrast
+
+    public init(
+        state: BuddyState,
+        actionCue: BuddyModel.ActionCue? = nil,
+        confirming: Bool = false,
+        micLevel: Double = 0,
+        time: Double = 0,
+        clickPhase: Double? = nil,
+        burst: Double? = nil
+    ) {
         self.state = state
+        self.actionCue = actionCue
+        self.confirming = confirming
         self.micLevel = micLevel
         self.time = time
-        self.breath = breath
+        self.clickPhase = clickPhase
         self.burst = burst
     }
 
-    var glow: (Color, CGFloat, CGFloat) {
+    public static func mode(
+        for state: BuddyState,
+        actionCue: BuddyModel.ActionCue? = nil,
+        confirming: Bool = false,
+        clickPhase: Double? = nil
+    ) -> SwoopCursor.Mode {
+        if clickPhase != nil { return .click }
         switch state {
-        case .waiting, .paused: return (Theme.Palette.hold.opacity(0.45), 7, 4)
-        case .error: return (Theme.Palette.cutaway.opacity(0.4), 6, 4)
-        case .working: return (Theme.Palette.canopy.opacity(0.55), 10, 6)
-        default: return (Theme.Palette.canopy.opacity(0.40), 6, 4)
+        case .idle: return .idle
+        case .thinking: return .loading
+        case .waiting: return confirming ? .normal : .busy
+        case .working:
+            switch actionCue {
+            case .click: return .click
+            case .typing: return .text
+            case .dragging: return .drag
+            case .waiting: return .busy
+            case .pointing, .none: return .normal
+            }
+        case .listening, .paused, .error, .done:
+            return .idle
+        }
+    }
+
+    public var cursorMode: SwoopCursor.Mode {
+        Self.mode(for: state, actionCue: actionCue, confirming: confirming, clickPhase: clickPhase)
+    }
+
+    var stateGlow: (Color, CGFloat, CGFloat)? {
+        switch state {
+        case .paused: return (Theme.Palette.hold.opacity(0.55), 7, 3)
+        case .waiting where confirming: return (Theme.Palette.hold.opacity(0.55), 7, 3)
+        case .error: return (Theme.Palette.cutaway.opacity(0.5), 7, 3)
+        case .done: return (Theme.Palette.landed.opacity(0.4), 6, 2)
+        default: return nil
         }
     }
 
     public var body: some View {
-        let reduce = Theme.Motion.reduce
+        let reduce = Theme.Motion.reduce || envReduceMotion
+        let highContrast = Theme.Accessibility.increaseContrast || envContrast == .increased
+        let w = Theme.Buddy.size
+        let h = Theme.Buddy.height
+        let mode = cursorMode
+        let glow = stateGlow
+        let showGlyph = (state == .paused) || (state == .waiting && confirming) || state == .error || state == .done
+
+        return SwoopCursor(mode: mode, width: w, time: time, clickPhase: clickPhase ?? 0.5)
+            .background { rings(reduce: reduce, highContrast: highContrast, width: w, height: h) }
+            .overlay {
+                if showGlyph {
+                    BuddyGlyph(state: state)
+                }
+            }
+            .frame(width: w, height: h)
+            .shadow(color: glow?.0 ?? .clear, radius: glow?.1 ?? 0, y: glow?.2 ?? 0)
+            .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private func rings(reduce: Bool, highContrast: Bool, width w: CGFloat, height h: CGFloat) -> some View {
+        let bodyCenter = CGPoint(x: w * 0.44, y: h * 0.48)
         ZStack {
             if state == .listening {
                 let lv = micLevel
-                Circle().stroke(Theme.Palette.canopy, lineWidth: 1.6)
-                    .frame(width: 22, height: 22)
-                    .scaleEffect(reduce ? 1.3 : 1 + lv * 0.9)
-                    .opacity(reduce ? 0.2 + lv * 0.5 : 0.55)
-                    .position(x: 16, y: 16)
+                let ringScale: CGFloat = reduce ? 1.3 : CGFloat(1 + lv * 0.9)
+                let ringAlpha: Double = reduce ? max(0.35, 0.25 + lv * 0.55) : 0.65
+                Circle().stroke(Theme.Palette.canopy, lineWidth: highContrast ? 2.2 : 1.6)
+                    .frame(width: 24, height: 24)
+                    .scaleEffect(ringScale)
+                    .opacity(ringAlpha)
+                    .position(bodyCenter)
                 if !reduce {
-                    Circle().stroke(Theme.Palette.canopy, lineWidth: 1.2)
-                        .frame(width: 22, height: 22)
-                        .scaleEffect(1.3 + lv * 1.3)
-                        .opacity(0.22)
-                        .position(x: 16, y: 16)
+                    Circle().stroke(Theme.Palette.canopy, lineWidth: highContrast ? 1.8 : 1.2)
+                        .frame(width: 24, height: 24)
+                        .scaleEffect(CGFloat(1.3 + lv * 1.3))
+                        .opacity(0.28)
+                        .position(bodyCenter)
                 }
             }
             if let b = burst, b < 0.6 {
-                Circle().stroke(Theme.Palette.landed, lineWidth: 2)
+                let progress = b / 0.6
+                Circle().stroke(Theme.Palette.landed, lineWidth: highContrast ? 2.6 : 2)
                     .frame(width: 22, height: 22)
-                    .scaleEffect(0.6 + 1.6 * (b / 0.6))
-                    .opacity(0.5 * (1 - b / 0.6))
-                    .position(x: 16, y: 16)
+                    .scaleEffect(reduce ? 1.25 : CGFloat(0.6 + 1.6 * progress))
+                    .opacity(reduce ? 0.6 * (1 - progress) : 0.5 * (1 - progress))
+                    .position(bodyCenter)
             }
-            // Two stacked fills so state colour crossfades instead of interpolating gradients.
-            DropShape().fill(Theme.Gradient.body(for: .idle)).opacity(state.usesCanopy ? 1 : 0)
-            DropShape().fill(Theme.Gradient.body(for: state)).opacity(state.usesCanopy ? 0 : 1)
-            if state == .thinking {
-                ShimmerBand(time: time).frame(width: 28, height: 28).clipped().mask(DropShape())
-            }
-            Ellipse().fill(.white.opacity(0.35)).frame(width: 9, height: 6)
-                .rotationEffect(.degrees(-45)).position(x: 12.5, y: 12.5)
-            if Theme.Accessibility.increaseContrast {
-                DropShape().stroke(Theme.Palette.ink.opacity(0.6), lineWidth: 2.6)
-            }
-            DropShape().stroke(.white.opacity(0.95), lineWidth: 1.6)
-            BuddyGlyph(state: state)
         }
-        .frame(width: 28, height: 28)
-        .compositingGroup()
-        .shadow(color: glow.0, radius: glow.1, y: glow.2)
-        .scaleEffect(1 + 0.035 * breath, anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
-        .offset(y: -1.5 * breath)
-        .animation(.easeInOut(duration: Theme.Duration.fast), value: state)
-        .accessibilityHidden(true)
-    }
-}
-
-extension BuddyState {
-    var usesCanopy: Bool { !(self == .waiting || self == .paused || self == .error) }
-}
-
-/// A light band sweeping across at 115 degrees every 1.1 s.
-struct ShimmerBand: View {
-    let time: Double
-    var body: some View {
-        let phase: Double = time.truncatingRemainder(dividingBy: 1.1) / 1.1
-        let colors: [Color] = [Color.clear, Color.white.opacity(0.8), Theme.Palette.sky.opacity(0.5), Color.clear]
-        let x: CGFloat = -24 + 48 * CGFloat(phase)
-        return LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing)
-            .frame(width: 14, height: 48)
-            .rotationEffect(.degrees(25))
-            .offset(x: x)
-            .frame(width: 28, height: 28)
     }
 }
 

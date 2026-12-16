@@ -41,13 +41,20 @@ public struct Flight: Equatable, Sendable {
                 y: 2 * (1 - e) * (control.y - start.y) + 2 * e * (end.y - control.y))
     }
 
-    /// Position, tilt (degrees) and scale of the Drop at `time`.
+    /// Natural rest heading (degrees) of `SwoopCursorShape` from its tail notch to `designTip`.
+    public static let shapeRestHeadingDegrees: Double = {
+        let notch = CGPoint(x: 795 - 437, y: 610 - 195)
+        let tip = SwoopCursorShape.designTip
+        return Double(atan2(tip.y - notch.y, tip.x - notch.x)) * 180 / .pi
+    }()
+
+    /// Position, tilt (degrees) and scale of the companion at `time`.
     public func pose(at time: Double) -> (point: CGPoint, tilt: Double, scale: Double) {
         let u = progress(at: time)
         let e = Self.easeInOutCubic(u)
         let tan = tangent(e)
-        // Rotate toward travel; the Drop's tip points up-left (-135 deg) at rest.
-        var angle = atan2(tan.y, tan.x) * 180 / .pi + 135
+        // Rotate relative to SwoopCursorShape's own up-left rest heading (~ -131 deg).
+        var angle = atan2(tan.y, tan.x) * 180 / .pi - Self.shapeRestHeadingDegrees
         while angle > 180 { angle -= 360 }
         while angle < -180 { angle += 360 }
         let w = sin(.pi * u)

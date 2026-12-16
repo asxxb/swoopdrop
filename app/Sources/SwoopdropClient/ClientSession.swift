@@ -1014,6 +1014,7 @@ public final class ClientSession {
         }
         // Never block the serial input queue (and therefore Stop) on a wait.
         if case .wait(let ms) = command {
+            overlay?.model.actionCue = .waiting
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(ms)) { [weak self] in
                 guard let self, self.generation == ticket else { return }
                 self.finish(cmd, ExecOutcome(ok: true, via: "noop", postedAt: self.clock.now()))
@@ -1032,10 +1033,20 @@ public final class ClientSession {
             finish(cmd, out)
             return
         }
-        // The action runs now; the Drop flies to the target alongside it.
-        if let pt = command.point, let m = mapping, let o = overlay, config.flyToTargets {
+        let cue = Self.actionCue(for: command)
+        let isClick = cue == .click
+        overlay?.model.actionCue = cue
+        // The action runs now; the companion flies to the target alongside it.
+        if let pt = command.point, let m = mapping, let o = overlay {
             let g = m.toGlobal(Double(pt.x), Double(pt.y))
-            o.model.fly(to: CGPoint(x: g.x, y: g.y))
+            let target = CGPoint(x: g.x, y: g.y)
+            if config.flyToTargets {
+                o.model.fly(to: target, rippleOnLand: isClick)
+            } else if isClick {
+                o.model.clickRipple(at: target)
+            }
+        } else if isClick, let o = overlay {
+            o.model.clickRipple(at: o.model.pose.tip)
         }
         work.async { [weak self] in
             // Stopped while this waited on the queue: post nothing.
@@ -1059,8 +1070,20 @@ public final class ClientSession {
             return
         }
         let mapping = latest
-        if let o = overlay, let c = entry.snapshot.center, config.flyToTargets, !command.isShow {
-            o.model.fly(to: CGPoint(x: c.x, y: c.y))
+        let cue = Self.actionCue(for: command)
+        let isClick = cue == .click
+        if !command.isShow {
+            overlay?.model.actionCue = cue
+        }
+        if let o = overlay, let c = entry.snapshot.center, !command.isShow {
+            let target = CGPoint(x: c.x, y: c.y)
+            if config.flyToTargets {
+                o.model.fly(to: target, rippleOnLand: isClick)
+            } else if isClick {
+                o.model.clickRipple(at: target)
+            }
+        } else if isClick, !command.isShow, let o = overlay {
+            o.model.clickRipple(at: o.model.pose.tip)
         }
         work.async { [weak self] in
             // Stopped while this waited on the queue: post nothing.
@@ -1097,10 +1120,21 @@ public final class ClientSession {
         return chosen.map { Displays.mapping(for: $0, maxEdge: maxEdge) }
     }
 
+    private static func actionCue(for command: Command) -> BuddyModel.ActionCue {
+        switch command {
+        case .click, .double, .pressElement: return .click
+        case .type, .typeElement: return .typing
+        case .drag, .holdMouse: return .dragging
+        case .wait: return .waiting
+        default: return .pointing
+        }
+    }
+
     func finish(_ cmd: WireCommand, _ out: ExecOutcome) {
         guard inFlight?.cmd_id == cmd.cmd_id else { return }  // NACKed meanwhile
         inFlight = nil
         busy = !queue.isEmpty
+        if queue.isEmpty { overlay?.model.actionCue = nil }
         send(EventType.commandResults, CommandResults(results: [commandResult(cmd, out)]))
         // The local note may name another app: log and show it, never send it.
         // While the model may see Swoopdrop the pill can land in a frame, so
@@ -1146,6 +1180,7 @@ public final class ClientSession {
         }
         inFlight = nil
         busy = false
+        overlay?.model.actionCue = nil
         generation = UUID()
         let released = work.sync {
             simulation.releaseAll()

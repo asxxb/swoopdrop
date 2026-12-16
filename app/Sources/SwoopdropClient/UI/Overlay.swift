@@ -48,13 +48,16 @@ struct OverlayRootView: View {
     let size: CGSize
 
     func local(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - origin.x, y: p.y - origin.y) }
+    func isTipOnScreen(_ localTip: CGPoint) -> Bool {
+        CGRect(origin: .zero, size: size).insetBy(dx: -80, dy: -80).contains(localTip)
+    }
 
     var body: some View {
         let pose = model.pose
         let t = model.effectTime
         let tip = local(pose.tip)
-        let center = CGPoint(x: tip.x + Theme.Buddy.tipToCenter.width, y: tip.y + Theme.Buddy.tipToCenter.height)
-        let onThisScreen = CGRect(origin: .zero, size: size).insetBy(dx: -60, dy: -60).contains(tip)
+        let center = SwoopCursorShape.center(forTip: tip, width: Theme.Buddy.size)
+        let onThisScreen = isTipOnScreen(tip)
         ZStack(alignment: .topLeading) {
             if model.hasVisibleContent {
                 Color.clear
@@ -63,28 +66,29 @@ struct OverlayRootView: View {
                     Canvas { ctx, _ in
                         for d in pose.trail {
                             let p = local(d.point)
+                            let halo = d.size + 1.5
+                            ctx.fill(Path(ellipseIn: CGRect(x: p.x - halo / 2, y: p.y - halo / 2, width: halo, height: halo)),
+                                     with: .color(Color.black.opacity(d.alpha * 0.45)))
                             ctx.fill(Path(ellipseIn: CGRect(x: p.x - d.size / 2, y: p.y - d.size / 2, width: d.size, height: d.size)),
-                                     with: .color(Theme.Palette.canopy.opacity(d.alpha)))
+                                     with: .color(Color.white.opacity(d.alpha * 0.9)))
                         }
                     }
                     .allowsHitTesting(false)
                 }
-                if let r = model.ripple {
-                    let k = max(0, (t - r.time) / 0.6)
-                    Circle().stroke(Theme.Palette.canopy, lineWidth: 2)
-                        .frame(width: 26, height: 26)
-                        .scaleEffect(0.4 + 1.2 * k)
-                        .opacity(max(0, 0.7 * (1 - k)))
-                        .position(local(r.point))
-                        .allowsHitTesting(false)
-                }
                 if model.visible && onThisScreen {
-                    BuddyView(state: model.state, micLevel: model.micLevel, time: t,
-                              burst: model.burstStart.map { t - $0 })
-                        .scaleEffect(pose.scale, anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
-                        .rotationEffect(.degrees(pose.tilt), anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
-                        .position(x: tip.x - 3 + 14 + pose.shake, y: tip.y - 3 + 14)
-                        .allowsHitTesting(false)
+                    BuddyView(
+                        state: model.state,
+                        actionCue: model.actionCue,
+                        confirming: model.confirm != nil,
+                        micLevel: model.micLevel,
+                        time: t,
+                        clickPhase: model.clickPhase(at: t),
+                        burst: model.burstStart.map { t - $0 }
+                    )
+                    .scaleEffect(pose.scale, anchor: SwoopCursorShape.unitTip)
+                    .rotationEffect(.degrees(pose.tilt), anchor: SwoopCursorShape.unitTip)
+                    .position(x: center.x + pose.shake, y: center.y)
+                    .allowsHitTesting(false)
                     // Pill: centred on the body centre, its centre 22 pt + half height below it.
                     PillContent(model: model, time: t)
                         .background(GeometryReader { g in

@@ -100,8 +100,17 @@ public final class BuddyModel: ObservableObject {
     /// How long Guide ink and points stay up (seconds), fading at the end.
     public static let guideInkSeconds = 6.0
 
+    public enum ActionCue: Equatable, Sendable {
+        case pointing, click, typing, dragging, waiting
+    }
+
     @Published public var state: BuddyState = .idle
     @Published public var labelText: String = ""
+    @Published public var actionCue: ActionCue? = nil {
+        didSet {
+            if actionCue != oldValue { onNeedStep?() }
+        }
+    }
     @Published public private(set) var pose = Pose()
     @Published public private(set) var effectTime: Double = 0
     @Published public var bubble: Bubble?
@@ -143,6 +152,7 @@ public final class BuddyModel: ObservableObject {
     var onNeedFollow: (() -> Void)?
 
     var flight: Flight?
+    var flightRippleOnLand = true
     var landing: [(Double, () -> Void)] = []
     var velocity = CGPoint.zero
     var cursorSettled = true
@@ -169,12 +179,20 @@ public final class BuddyModel: ObservableObject {
     /// True while the companion has active 60 Hz motion, timed effects, or a live animated state.
     public var isAnimating: Bool { isAnimating(at: Self.now) }
 
+    public func clickPhase(at t: Double = BuddyModel.now) -> Double? {
+        guard let r = ripple else { return nil }
+        let phase = (t - r.time) / 0.6
+        guard phase >= 0, phase <= 1 else { return nil }
+        return phase
+    }
+
     public func isAnimating(at t: Double) -> Bool {
         if flight != nil || tracePath != nil || !landing.isEmpty { return true }
         if ripple != nil || burstStart != nil || errorStart != nil || stateReset != nil { return true }
         if confirm != nil || hasActiveBubble(at: t) || !ink.isEmpty || holdUntil != nil { return true }
         if rawLevel > 0.002 || micLevel > 0.002 { return true }
         if state == .listening || state == .thinking { return true }
+        if (state == .waiting && confirm == nil) || (state == .working && actionCue == .waiting) { return true }
         return false
     }
 
@@ -202,6 +220,7 @@ public final class BuddyModel: ObservableObject {
         let changed = s != state
         let newText = text ?? s.word
         if changed { state = s }
+        if s != .working, actionCue != nil { actionCue = nil }
         if newText != labelText { labelText = newText }
         if changed {
             lastStateChange = Self.now
@@ -310,23 +329,27 @@ public final class BuddyModel: ObservableObject {
     /// Guide: fly to a target and stay there for `hold` seconds. The user's
     /// real pointer never moves: only the overlay does.
     public func point(to target: CGPoint, hold: Double = BuddyModel.guideInkSeconds) {
-        fly(to: target)
+        actionCue = .pointing
+        fly(to: target, rippleOnLand: false)
         holdUntil = Self.now + hold + (flight?.duration ?? 0)
         onNeedStep?()
     }
 
     /// Fly the tip to a global point; `then` runs 50 ms after landing (the click).
-    public func fly(to target: CGPoint, then: (() -> Void)? = nil) {
+    public func fly(to target: CGPoint, rippleOnLand: Bool = true, then: (() -> Void)? = nil) {
         let t = Self.now
         holdUntil = nil
         if Theme.Motion.reduce {
             if pose.tip != target { pose.tip = target }
             flight = nil
+            flightRippleOnLand = false
+            if rippleOnLand { clickRipple(at: target, time: t) }
             if let then { landing.append((t + 0.15, then)) }
             onNeedStep?()
             return
         }
         flight = Flight.plan(from: pose.tip, to: target, at: t)
+        flightRippleOnLand = rippleOnLand
         if let then, let f = flight { landing.append((f.startTime + f.duration + 0.05, then)) }
         onNeedStep?()
     }
@@ -337,7 +360,7 @@ public final class BuddyModel: ObservableObject {
     @discardableResult
     public func trace(_ points: [CGPoint], duration: Double) -> Double {
         guard let first = points.first, !Theme.Motion.reduce else { return 0 }
-        fly(to: first)
+        fly(to: first, rippleOnLand: false)
         let t = Self.now
         let begin = (flight.map { $0.startTime + $0.duration } ?? t) + 0.05
         tracePath = (points, begin, duration)
@@ -432,11 +455,13 @@ public final class BuddyModel: ObservableObject {
             p.scale = pz.scale
             p.trail = f.trail(at: t).enumerated().map { TrailDot(id: $0.offset, point: $0.element.0, size: $0.element.1, alpha: $0.element.2) }
             if f.finished(at: t) {
+                let rippleOnLand = flightRippleOnLand
                 flight = nil
+                flightRippleOnLand = false
                 p.trail = []
                 p.tilt = 0
                 p.scale = 1
-                clickRipple(at: f.end, time: t)
+                if rippleOnLand { clickRipple(at: f.end, time: t) }
             }
         } else if followPointer && state != .working && state != .waiting && !(holdUntil.map { t < $0 } ?? false) {
             stepSpring(toward: pointer, pose: &p, dt: dt)
@@ -467,6 +492,7 @@ public final class BuddyModel: ObservableObject {
         let countingConfirm = confirm.map { $0.hoverStart == nil } ?? false
         let needsEffectTime = !ink.isEmpty || ripple != nil || burstStart != nil || hasActiveBubble(at: t)
             || countingConfirm || state == .listening || state == .thinking
+            || (state == .waiting && confirm == nil) || (state == .working && actionCue == .waiting)
         if needsEffectTime && effectTime != t { effectTime = t }
     }
 }

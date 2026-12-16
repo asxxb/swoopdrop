@@ -106,12 +106,15 @@ public enum DrawShots {
             if let tip {
                 Canvas { ctx, _ in
                     for (p, d, a) in trail {
+                        let halo = d + 1.5
+                        ctx.fill(Path(ellipseIn: CGRect(x: p.x - halo / 2, y: p.y - halo / 2, width: halo, height: halo)),
+                                 with: .color(Color.black.opacity(a * 0.45)))
                         ctx.fill(Path(ellipseIn: CGRect(x: p.x - d / 2, y: p.y - d / 2, width: d, height: d)),
-                                 with: .color(Theme.Palette.canopy.opacity(a)))
+                                 with: .color(Color.white.opacity(a * 0.9)))
                     }
                 }
-                BuddyView(state: .working, time: s.time)
-                    .position(x: tip.x - 3 + 14, y: tip.y - 3 + 14)
+                BuddyView(state: .working, actionCue: .pointing, time: s.time)
+                    .position(SwoopCursorShape.center(forTip: tip, width: Theme.Buddy.size))
             }
         }
         .environment(\.colorScheme, s.dark ? .dark : .light)

@@ -801,6 +801,84 @@ import Testing
         #expect(overlay.model.state == .idle)
     }
 
+    @Test func swoopCursorTipAlignsAcrossMainAndNegativeOriginDisplays() {
+        let width: CGFloat = Theme.Buddy.size
+        let height = Theme.Buddy.height
+        let tipInView = SwoopCursorShape.tip(width: width)
+        // Unit tip matches tipInView inside width x height and stays pinned across scale.
+        #expect(abs(SwoopCursorShape.unitTip.x * width - tipInView.x) < 1e-6)
+        #expect(abs(SwoopCursorShape.unitTip.y * height - tipInView.y) < 1e-6)
+
+        // Primary display at origin (0, 0) and secondary display left/above with negative origin.
+        let displays: [(origin: CGPoint, size: CGSize, target: CGPoint)] = [
+            (CGPoint(x: 0, y: 0), CGSize(width: 1440, height: 900), CGPoint(x: 720, y: 450)),
+            (CGPoint(x: -1920, y: -120), CGSize(width: 1920, height: 1080), CGPoint(x: -420, y: 310)),
+            // Edge targets: tip stays unshifted even when body/glow clip past the screen edge.
+            (CGPoint(x: -1920, y: -120), CGSize(width: 1920, height: 1080), CGPoint(x: -1, y: 959)),
+            (CGPoint(x: -1920, y: -120), CGSize(width: 1920, height: 1080), CGPoint(x: -1919, y: -119)),
+        ]
+
+        let model = BuddyModel()
+        for entry in displays {
+            let root = OverlayRootView(model: model, origin: entry.origin, size: entry.size)
+            let localTip = root.local(entry.target)
+            #expect(root.isTipOnScreen(localTip))
+
+            let center = SwoopCursorShape.center(forTip: localTip, width: width)
+            let topLeft = CGPoint(x: center.x - width / 2, y: center.y - height / 2)
+            let placedLocalTip = CGPoint(x: topLeft.x + tipInView.x, y: topLeft.y + tipInView.y)
+            let placedGlobalTip = CGPoint(x: entry.origin.x + placedLocalTip.x, y: entry.origin.y + placedLocalTip.y)
+
+            #expect(abs(placedLocalTip.x - localTip.x) < 1e-6)
+            #expect(abs(placedLocalTip.y - localTip.y) < 1e-6)
+            #expect(abs(placedGlobalTip.x - entry.target.x) < 1e-6)
+            #expect(abs(placedGlobalTip.y - entry.target.y) < 1e-6)
+        }
+    }
+
+    @MainActor @Test func swoopCursorStateMappingsAndClockLifecycle() {
+        #expect(BuddyView.mode(for: .idle) == .idle)
+        #expect(BuddyView.mode(for: .working, actionCue: .pointing) == .normal)
+        #expect(BuddyView.mode(for: .working, actionCue: .typing) == .text)
+        #expect(BuddyView.mode(for: .working, actionCue: .dragging) == .drag)
+        #expect(BuddyView.mode(for: .working, actionCue: .waiting) == .busy)
+        #expect(BuddyView.mode(for: .waiting, confirming: false) == .busy)
+        #expect(BuddyView.mode(for: .waiting, confirming: true) == .normal)
+        #expect(BuddyView.mode(for: .thinking) == .loading)
+        #expect(BuddyView.mode(for: .working, actionCue: .click, clickPhase: 0.4) == .click)
+        #expect(BuddyView.mode(for: .idle, clickPhase: 0.2) == .click)
+
+        let overlay = OverlayController()
+        overlay.setActiveForTesting(true)
+        overlay.model.followPointer = false
+        defer { overlay.hide() }
+
+        overlay.model.set(state: .thinking)
+        #expect(overlay.isTimerRunning)
+
+        overlay.model.set(state: .waiting)
+        #expect(overlay.model.actionCue == nil)
+        #expect(overlay.isTimerRunning)
+
+        overlay.model.requestConfirm(id: "c1", summary: "Press Search", countdown: 10)
+        #expect(BuddyView.mode(for: overlay.model.state, confirming: overlay.model.confirm != nil) == .normal)
+        overlay.model.answerConfirm(false)
+
+        overlay.model.set(state: .idle)
+        overlay.step()
+        #expect(!overlay.isTimerRunning)
+
+        let now = BuddyModel.now
+        overlay.model.clickRipple(at: CGPoint(x: 200, y: 200), time: now)
+        #expect(overlay.isTimerRunning)
+        overlay.model.advance(pointer: .zero, now: now + 0.3)
+        #expect(abs((overlay.model.clickPhase(at: overlay.model.effectTime) ?? -1) - 0.5) < 0.05)
+        overlay.model.advance(pointer: .zero, now: now + 0.7)
+        overlay.step()
+        #expect(overlay.model.clickPhase(at: overlay.model.effectTime) == nil)
+        #expect(!overlay.isTimerRunning)
+    }
+
     @MainActor @Test func sessionClearsTranscriptOnTaskStartTaskEndErrorAndEscWhileKeepingKillSwitch() {
         let overlay = OverlayController()
         overlay.model.visible = false

@@ -202,7 +202,7 @@ struct ModesArt: View {
         HStack(spacing: 44) {
             ZStack(alignment: .topLeading) {
                 MiniWindow(width: 170, height: 104) { lines([110, 80, 120]).padding(12) }
-                BuddyView(state: .working).scaleEffect(1.7).offset(x: 120, y: 62)
+                BuddyView(state: .working, actionCue: .pointing).scaleEffect(1.7).offset(x: 120, y: 62)
             }
             ZStack(alignment: .topLeading) {
                 MiniWindow(width: 170, height: 104) {
@@ -308,10 +308,16 @@ struct PracticeStage: View {
                     .fixedSize()
                     .offset(x: 470, y: 64)
             }
-            // The Drop's tip sits on the target.
-            BuddyView(state: buddy).scaleEffect(1.4)
-                .frame(width: 28, height: 28)
-                .offset(x: target.x - 4, y: target.y - 4)
+            // The companion's tip sits on the target.
+            let practiceCue: BuddyModel.ActionCue? = switch phase {
+            case .clickField, .pressSearch: .click
+            case .typing: .typing
+            default: nil
+            }
+            let cursorCenter = SwoopCursorShape.center(forTip: target, width: Theme.Buddy.size)
+            BuddyView(state: buddy, actionCue: practiceCue, clickPhase: practiceCue == .click ? 0.35 : nil)
+                .scaleEffect(1.4, anchor: SwoopCursorShape.unitTip)
+                .position(cursorCenter)
             if phase.running && phase != .asked {
                 Text(phase.caption).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
                     .padding(.horizontal, 10).frame(height: 26)
