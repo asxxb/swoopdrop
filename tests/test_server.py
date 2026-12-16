@@ -40,8 +40,8 @@ from swoopdrop.server.session import HEADER, Session
 from swoopdrop.server.dispatch import WireGate, stale
 from swoopdrop.commands import parse_line
 
-# Use a shortcut that triggers the real platform's confirmation rule.
-DELETE = "press shift+delete" if sys.platform == "win32" else "press cmd+delete"
+# Use a shortcut that triggers the confirmation rule.
+DELETE = "press cmd+delete"
 
 
 def frame(seq=17, color="white"):

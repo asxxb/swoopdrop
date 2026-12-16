@@ -102,8 +102,7 @@ class BrainConfig:
     # refused here before the safety gate or the client sees it. A turn that
     # does not ask to inspect ends the run: the user acts next.
     guide: bool = False
-    # The client's OS from session.create: macos, windows or linux. The
-    # planner prompt names ctrl shortcuts instead of cmd off macOS.
+    # The client's OS from session.create: macos.
     platform: str | None = None  # None: the brain's own OS (platforms.py)
     # The client draws every shape, the answer card and ink (capability
     # `draw`). Off: only point and the four v1 ink lines go out; other draw
@@ -127,29 +126,11 @@ class BrainConfig:
 # app's own completion shortcut.
 GLOBAL_COMBOS = {
     "macos": [{"cmd", "space"}, {"cmd", "option", "space"}, {"cmd", "tab"}, {"cmd", "shift", "tab"}],
-    "windows": [
-        {"cmd"},
-        {"cmd", "s"},
-        {"cmd", "r"},
-        {"cmd", "tab"},
-        {"control", "escape"},
-        {"option", "tab"},
-        {"option", "shift", "tab"},
-    ],
-    "linux": [
-        {"cmd"},
-        {"cmd", "space"},
-        {"cmd", "tab"},
-        {"option", "tab"},
-        {"option", "shift", "tab"},
-        {"option", "f2"},
-    ],
 }
 
 
 def global_shortcut(cmd: Command, platform: str | None = None) -> bool:
-    """True for a `press` of a system-wide shortcut on this platform, such as
-    cmd+space on macOS or win or alt+tab on Windows."""
+    """True for a `press` of a system-wide shortcut on macOS, such as cmd+space."""
     if cmd.verb != "press":
         return False
     keys = {k.removeprefix("right") if k.startswith("right") and k != "right" else k for k in cmd.args["keys"]}

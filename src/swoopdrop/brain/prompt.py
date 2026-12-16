@@ -2,22 +2,11 @@
 
 from __future__ import annotations
 
-from ..platforms import PLATFORM_NAMES, local_platform, resolve_platform
+from ..platforms import resolve_platform
 from ..types import Frame
 
 _MAC_SHORTCUTS = """- Prefer keyboard shortcuts: cmd+space opens Spotlight, cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+tab switches apps.
 - Use app menus by keyboard, never by clicking the menu bar (in drive mode that click is refused): press the item's shortcut (cmd+o, cmd+s, cmd+,), or press cmd+shift+/ to search the Help menu, type the item name, then press down and return."""
-# Off macOS the shortcut key is ctrl; `cmd` (alias win) is the Windows or Super key.
-_WINDOWS_SHORTCUTS = """- Press win to open Start, ctrl+l for the browser address bar, ctrl+t for a new tab and alt+tab to switch apps.
-- On this computer ctrl is the shortcut key. win (also called cmd) is the Windows key: press it alone, never in a shortcut.
-- Use app menus by keyboard, never by clicking the menu bar: press the item's shortcut (ctrl+o, ctrl+s), or press alt to reach the menu bar, then the arrow keys and return.
-- Use ctrl+c and ctrl+v for the clipboard. press del removes the next character, press backspace the previous one.
-- Shift+Delete deletes files permanently and asks for confirmation. Never use destructive cmd or PowerShell commands."""
-_LINUX_SHORTCUTS = """- Press win (the Super key) to open the app search, ctrl+l for the browser address bar, ctrl+t for a new tab and alt+tab to switch apps.
-- On this computer ctrl is the shortcut key. win (also called cmd) is the Super key: press it alone, never in a shortcut.
-- Use app menus by keyboard, never by clicking the menu bar: press the item's shortcut (ctrl+o, ctrl+s), or press alt to reach the menu bar, then the arrow keys and return.
-- Use ctrl+c and ctrl+v for the clipboard. press del removes the next character, press backspace the previous one.
-- Shift+Delete deletes files permanently in file managers. Never use destructive shell commands."""
 
 _TEMPLATE = """You are Swoopdrop, an agent that operates a {os_name} computer for the user by emitting short command lines. Each line is executed the moment you finish writing it, while you keep writing.
 
@@ -75,8 +64,6 @@ answer "text"                             (a written answer card: full detail, \
 
 _PROMPTS = {
     "macos": _TEMPLATE.format(os_name="macOS", modifier="cmd", shortcuts=_MAC_SHORTCUTS, draw=DRAW_SECTION),
-    "windows": _TEMPLATE.format(os_name="Windows", modifier="ctrl", shortcuts=_WINDOWS_SHORTCUTS, draw=DRAW_SECTION),
-    "linux": _TEMPLATE.format(os_name="Linux", modifier="ctrl", shortcuts=_LINUX_SHORTCUTS, draw=DRAW_SECTION),
 }
 
 
@@ -195,10 +182,7 @@ def _language_hint(language: str) -> str:
 
 
 def _guide_prompt(platform: str, draw: bool = True) -> str:
-    prompt = GUIDE_PROMPT if draw else GUIDE_PROMPT_V1
-    if platform == "macos":
-        return prompt
-    return prompt.replace("things on their Mac", f"things on their {PLATFORM_NAMES[platform]} computer")
+    return GUIDE_PROMPT if draw else GUIDE_PROMPT_V1
 
 
 def system_prompt(
@@ -219,8 +203,7 @@ def system_prompt(
 
     elements: add the element commands (only when this turn has a table).
     guide: the teaching prompt (Guide mode): say, point and ink only.
-    platform: the client's OS (session.create): ctrl shortcuts on windows and
-    linux. None: the brain's own OS.
+    platform: the client's OS (session.create): "macos". None: macOS.
     language: the user's spoken language (ISO 639-1, "" = not set): adds a
     hint so requests in that language are read as such.
     draw: the client draws shapes, cards and ink (capability `draw`); off:
@@ -279,8 +262,7 @@ def build_context(
         lines.append("Notes: " + " | ".join(notes[-5:]))
     screen = f"Screenshot: {frame.width}x{frame.height} px"
     if d is not None:
-        unit = "px" if local_platform() == "windows" else "pt"  # the brain's own capture on Windows
-        screen += f" of display {d.display_id} ({d.width_pt:.0f}x{d.height_pt:.0f} {unit})"
+        screen += f" of display {d.display_id} ({d.width_pt:.0f}x{d.height_pt:.0f} pt)"
     screen += f", captured at t={frame.t:.2f}s"
     if grid:
         screen += "; write every X Y on the 0-1000 grid"

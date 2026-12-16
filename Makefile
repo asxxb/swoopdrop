@@ -87,21 +87,14 @@ test-macos:
 
 # ---------------------------------------------------------------- CI gate (CONTRIBUTING.md: The merge gate)
 # `make ci` runs what CI runs, in this order, and stops at the first problem.
-# Each CI job runs one of the ci-* targets below (Windows jobs run the same
-# pytest commands directly, since this Makefile uses .venv/bin).
+# Each CI job runs one of the ci-* targets below.
 # Tools are pinned and checksum-verified into .tools/ by scripts/ci/tools.sh.
 TOOLS_BIN := .tools/bin
 TPY := .tools/venv/bin
 # Line coverage of the brain on macOS was 81.11% on 15 Dec 2026; the floor
 # sits one point under it. Raise it when coverage goes up, never lower it.
-# Linux and Windows skip the macOS-only modules, so they report coverage
-# without a floor.
 COV_FLOOR := 80.11
-ifeq ($(shell uname -s),Darwin)
 COV_FAIL_UNDER := $(COV_FLOOR)
-else
-COV_FAIL_UNDER := 0
-endif
 # Own temp folder: the shared system one is cleaned up by other pytest runs on
 # the same machine, which fails tests at setup.
 PYTEST_ARGS := -p no:cacheprovider --basetemp .scratch/pytest-tmp

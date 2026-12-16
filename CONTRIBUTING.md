@@ -10,28 +10,16 @@ uv pip install --python .venv/bin/python -e ".[dev]"
 .venv/bin/python -m pytest
 ```
 
-### Windows development
-
-From the checkout in PowerShell:
-
-```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
-.\.venv\Scripts\python.exe -m pytest
-```
-
-Keep Win32 calls behind platform checks. Test event encoding with a fake dispatcher, use synthetic frames, and bind local test servers to loopback only. The Swift app builds on macOS only.
-
 ## The merge gate: `make ci`
 
 Nothing merges unless `make ci` passes. CI runs the same targets, one job per
-part, on every pull request (macOS and Linux). It stops at the first problem:
+part, on every pull request (macOS). It stops at the first problem:
 
 | Part | Target | What it checks |
 | --- | --- | --- |
 | Lint | `make ci-lint` | `ruff check`, `ruff format --check`; mypy prints its error count (report only for now) |
 | Schema | `make ci-schema` | the protocol schema is valid, its examples validate, the brain's frames match it |
-| Python | `make ci-python` | every test, with line coverage at or above the floor in the Makefile (macOS) |
+| Python | `make ci-python` | every test, with line coverage at or above the floor in the Makefile |
 | Swift | `make ci-swift` | `swift build` and `swift test` (macOS only) |
 | Security | `make ci-security` | gitleaks on the full history; pip-audit on every pin and lock; actionlint, zizmor and the workflow policy; the leak scan |
 
@@ -41,9 +29,7 @@ are pinned and checksum-verified into `.tools/` by `scripts/ci/tools.sh`
 
 Workflow policy (checked by `make ci-workflows`): no `pull_request_target`,
 every action pinned by full commit SHA, a read-only token by default, a
-timeout on every job, no `continue-on-error`. A test that cannot pass on
-Windows yet is skipped by name in `tests/conftest.py` with its reason and
-issue, never the whole job.
+timeout on every job, no `continue-on-error`.
 
 
 ## Rules

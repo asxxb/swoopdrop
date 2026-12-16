@@ -177,8 +177,8 @@ class Session:
         # and cropped).
         self.capture_mode = "screen"
         self.confirmations = getattr(cfg, "confirmations", True)
-        # The client's OS from session.create (macos, windows, linux); None
-        # until a client names one: the brain's own OS (platforms.py).
+        # The client's OS from session.create ("macos"); None falls back to
+        # the brain's own OS (platforms.py).
         self.platform = None
         self.last_error = None
         self.capabilities = set()

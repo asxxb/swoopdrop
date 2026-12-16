@@ -208,30 +208,16 @@ async def until(ws, kind, **fields):
 
 
 class NoNetwork:
-    """Fails and counts any attempt to reach the network (unix sockets pass).
-
-    On Windows only, a connection to a socket this process listens on passes
-    too: it never leaves the process, asyncio builds its self-pipe that way
-    there, and the test server listens on loopback TCP (ws_test_server).
-    The Windows proactor connects with ConnectEx, not socket.connect, so there
-    an asyncio connection to an IP literal is not seen by this guard."""
+    """Fails and counts any attempt to reach the network (unix sockets pass)."""
 
     def __init__(self, monkeypatch):
         self.calls = []
         real_connect = socket.socket.connect
         real_connect_ex = socket.socket.connect_ex
-        real_listen = socket.socket.listen
-        listening = set()
         me = self
 
-        def listen(sock, *args):
-            result = real_listen(sock, *args)
-            if sock.family in (socket.AF_INET, socket.AF_INET6):
-                listening.add(sock.getsockname()[:2])
-            return result
-
         def leaves_process(sock, address):
-            return sock.family in (socket.AF_INET, socket.AF_INET6) and tuple(address[:2]) not in listening
+            return sock.family in (socket.AF_INET, socket.AF_INET6)
 
         def connect(sock, address):
             if leaves_process(sock, address):
@@ -253,8 +239,6 @@ class NoNetwork:
             me.calls.append(("model", args[:1]))
             raise AssertionError("a model was built")
 
-        if sys.platform == "win32":
-            monkeypatch.setattr(socket.socket, "listen", listen)
         monkeypatch.setattr(socket.socket, "connect", connect)
         monkeypatch.setattr(socket.socket, "connect_ex", connect_ex)
         monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
@@ -290,26 +274,6 @@ async def ack(ws, c, ok=True, error=None):
     if error:
         r["error"] = error
     await send(ws, "computer.command.results", results=[r])
-
-
-@pytest.mark.parametrize("platform", ["win32", "darwin"])
-def test_no_network_passes_only_this_process_listeners_and_only_on_windows(monkeypatch, platform):
-    monkeypatch.setattr(sys, "platform", platform)
-    net = NoNetwork(monkeypatch)
-    with socket.socket() as server:
-        server.bind(("127.0.0.1", 0))
-        server.listen()
-        own = server.getsockname()
-        blocked = [("127.0.0.1", 9), ("127.0.0.2", own[1])]  # a local model server; same port, other host
-        if platform == "win32":
-            with socket.socket() as inside:
-                inside.connect(own)
-        else:
-            blocked.insert(0, own)  # macOS and Linux stay as strict as before
-        for address in blocked:
-            with socket.socket() as outside, pytest.raises(AssertionError, match="network call"):
-                outside.connect(address)
-    assert net.calls == [("connect", a) for a in blocked]
 
 
 def test_done_check_scroll_down_text_to_posted_event_under_50_ms_no_network(monkeypatch):

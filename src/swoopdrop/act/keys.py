@@ -5,8 +5,6 @@ Pure data, no pyobjc import, so the parser and tests can use it anywhere.
 
 from __future__ import annotations
 
-import sys
-
 KEY_CODES: dict[str, int] = {
     # letters
     "a": 0,
@@ -171,10 +169,6 @@ def normalize_key(name: str) -> str | None:
         return None
     if len(k) == 1 and k in KEY_CODES:
         return k
-    # Keep the internal Quartz names stable across platforms. On Windows
-    # the literal Delete key is forward delete, while Backspace remains 0x08.
-    if sys.platform == "win32" and k == "delete":
-        return "forwarddelete"
     k = ALIASES.get(k, k)
     return k if k in KEY_CODES else None
 

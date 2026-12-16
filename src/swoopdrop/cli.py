@@ -61,26 +61,6 @@ def _vendor_has_key(cfg: Config, spec: str) -> bool:
 
 
 # ---------------------------------------------------------------------- doctor
-def _perm_checks_windows() -> list[tuple[str, str, str]]:
-    """Windows has no TCC-style permission prompts; report what applies."""
-    rows = []
-    try:
-        import ctypes
-
-        elevated = bool(ctypes.windll.shell32.IsUserAnAdmin())
-    except Exception:
-        elevated = False
-    rows.append(("Screen capture", "ok", "capture (no permission prompt on Windows)"))
-    rows.append(
-        (
-            "Input injection",
-            "ok" if elevated else "limited",
-            "--live" + ("" if elevated else " (elevated targets need running as administrator)"),
-        )
-    )
-    return rows
-
-
 def _perm_checks_macos() -> list[tuple[str, str, str]]:
     rows = []
     try:
@@ -94,12 +74,12 @@ def _perm_checks_macos() -> list[tuple[str, str, str]]:
                 "user-input interrupt, Esc x2",
             )
         )
-        rows.append(("Post events", "ok" if Q.CGPreflightPostEventAccess() else "MISSING", "--live injection"))
+        rows.append(("Post events", "ok" if Q.CGPreflightPostEventAccess() else "MISSING", "app input injection"))
     except Exception as exc:
         rows.append(("Quartz", f"ERROR {exc}", ""))
     from .act.ax import is_trusted
 
-    rows.append(("Accessibility", "ok" if is_trusted() else "MISSING", "AX inspect, --live injection"))
+    rows.append(("Accessibility", "ok" if is_trusted() else "MISSING", "AX inspect, app input injection"))
     try:
         import AVFoundation as AV
 
@@ -112,8 +92,6 @@ def _perm_checks_macos() -> list[tuple[str, str, str]]:
 
 
 def _perm_checks() -> list[tuple[str, str, str]]:
-    if sys.platform == "win32":
-        return _perm_checks_windows()
     return _perm_checks_macos()
 
 
@@ -338,13 +316,7 @@ def doctor_fixes(
         )
     vendor, _ = split_spec(cfg.provider)
     usable = bool(key_vendors) or bool(local_up)
-    if not usable and sys.platform == "win32":
-        fixes.append(
-            "No model is reachable. Set $env:OPENAI_COMPATIBLE_API_KEY and SWOOPDROP_OPENAI_COMPATIBLE_BASE_URL "
-            "(or configure base_urls.openai-compatible). "
-            "For an offline demo run swoopdrop run --provider fake:demo --text hi"
-        )
-    elif not usable:
+    if not usable:
         fixes.append(
             "No model is reachable: set OPENAI_COMPATIBLE_API_KEY and configure a base URL "
             "(SWOOPDROP_OPENAI_COMPATIBLE_BASE_URL or [base_urls].openai-compatible in config). "
@@ -405,11 +377,10 @@ def cmd_doctor(args) -> int:
         from .capture.displays import cursor_position, list_displays
 
         print("\nDisplays:")
-        unit = "px" if sys.platform == "win32" else "pt"
         for d in list_displays():
             main = " main" if d.is_main else ""
             print(
-                f"  id {d.display_id}{main}: origin ({d.x:.0f},{d.y:.0f}) {d.width_pt:.0f}x{d.height_pt:.0f} {unit} @{d.scale:g}x"
+                f"  id {d.display_id}{main}: origin ({d.x:.0f},{d.y:.0f}) {d.width_pt:.0f}x{d.height_pt:.0f} pt @{d.scale:g}x"
             )
         cx, cy = cursor_position()
         print(f"  cursor at ({cx:.0f},{cy:.0f})")
@@ -425,14 +396,11 @@ def cmd_doctor(args) -> int:
     for vendor, status in local:
         print(f"  {vendor:<18} {status}")
     print(f"\nConfigured: provider={cfg.provider} decider={cfg.decider}")
-    selection = (None, None) if sys.platform == "win32" else app_selection()
+    selection = app_selection()
     for line in selected_key_report(cfg, *selection):
         print(line)
     brain_up = _port_open("127.0.0.1", 8765)
-    if sys.platform == "win32":
-        how = "start with swoopdrop serve"
-    else:
-        how = "Swoopdrop.app starts one by itself; by hand: swoopdrop serve"
+    how = "Swoopdrop.app starts one by itself; by hand: swoopdrop serve"
     print("Brain on 127.0.0.1:8765: " + ("running" if brain_up else f"not running ({how})"))
     if args.ping:
         print("\nPing (tiny text request, a fraction of a cent each):")
@@ -475,11 +443,11 @@ async def _run_async(args, cfg: Config) -> int:
     from .tasks import TaskStore
     from .telemetry import Telemetry
 
-    live = bool(args.live)
+    live = False
     clock = SessionClock()
     out = Printer(clock)
     tele = Telemetry(cfg.runs_dir, clock)
-    mode = "LIVE" if live else "dry-run (nothing is injected)"
+    mode = "dry-run (nothing is injected)"
     out(f"swoopdrop {__version__} | mode={mode} | session {tele.session_id}")
 
     provider = get_provider(cfg.provider, cfg)
@@ -516,9 +484,8 @@ async def _run_async(args, cfg: Config) -> int:
         jpeg_quality=cfg.jpeg_quality,
         gate=ChangeGate(cfg.change_threshold, cfg.heartbeat_s),
     )
-    unit = "px" if sys.platform == "win32" else "pt"
     out(
-        f"capture: {backend.name} display {display.display_id} {display.width_pt:.0f}x{display.height_pt:.0f} {unit} "
+        f"capture: {backend.name} display {display.display_id} {display.width_pt:.0f}x{display.height_pt:.0f} pt "
         f"@{display.scale:g}x, <= {cfg.max_edge} px, {cfg.fps:g} fps max, change-gated"
     )
     capturer.start()
@@ -550,7 +517,7 @@ async def _run_async(args, cfg: Config) -> int:
         killswitch=killswitch,
         printer=out,
         cursor=cursor_position,
-        ax_chain=None if sys.platform == "win32" else element_chain,
+        ax_chain=element_chain,
         config=BrainConfig(
             max_turns=cfg.max_turns,
             max_seconds=cfg.max_seconds,
@@ -571,25 +538,14 @@ async def _run_async(args, cfg: Config) -> int:
         loop = asyncio.get_running_loop()
         monitor = UserInputMonitor(
             killswitch,
-            on_user_input=(lambda kind: loop.call_soon_threadsafe(brain.interrupt, f"user {kind}")) if live else None,
+            on_user_input=None,
             on_kill=lambda: loop.call_soon_threadsafe(out, "KILL SWITCH: Esc x2, stopping"),
         ).start()
         brain.user_idle = monitor.idle_for
         if monitor.error:
             out(f"warning: {monitor.error}; Esc x2 and user-input interruption are OFF")
-            if live:
-                out("refusing --live without the input monitor")
-                monitor.stop()
-                tasks.close()
-                tele.close()
-                await aclose_all()
-                capturer.stop()
-                return 2
         else:
-            out(
-                "input tap on: Esc twice within 1 s stops everything"
-                + ("; your input pauses the agent" if live else "")
-            )
+            out("input tap on: Esc twice within 1 s stops everything")
 
     task_text = args.text
     try:
@@ -639,27 +595,6 @@ async def _run_async(args, cfg: Config) -> int:
 
 def cmd_run(args) -> int:
     cfg = _config_from_args(args)
-    if args.live:
-        if split_spec(cfg.provider)[0] == "fake":
-            print(
-                f"refusing --live: {cfg.provider} is a scripted model that does not look at the screen, "
-                "so it runs in dry-run only. Pick a real model for --live."
-            )
-            return 2
-        if sys.platform == "win32" and args.no_tap:
-            print("Windows live input requires the Esc and user-input hooks. Remove --no-tap.")
-            return 2
-        cfg.dry_run = False
-        if not args.yes_live:
-            print("LIVE mode moves your mouse and types on this computer. Esc twice stops it.")
-            try:
-                answer = input("Type 'live' to continue: ")
-            except EOFError:
-                print("aborted: no terminal to type the confirmation in; use --yes-live to skip it")
-                return 2
-            if answer.strip() != "live":
-                print("aborted")
-                return 2
     try:
         return asyncio.run(_run_async(args, cfg))
     except KeyboardInterrupt:
@@ -768,7 +703,7 @@ STT_LANGUAGE_HELP = (
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="swoopdrop",
-        description="Voice-and-screen computer-use agent for macOS and Windows",
+        description="Voice-and-screen computer-use agent for macOS",
     )
     p.add_argument("--version", action="version", version=f"swoopdrop {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -776,10 +711,8 @@ def build_parser() -> argparse.ArgumentParser:
     def common(sp):
         sp.add_argument("--config", help="TOML config path")
         sp.add_argument("--display", type=int, help="0 = display under cursor (default), N = Nth display")
-        sp.add_argument(
-            "--exclude-app", action="append", metavar="BUNDLE_ID", help="hide an app from capture (macOS only)"
-        )
-        sp.add_argument("--capture-backend", default="auto", choices=["auto", "sck", "mss"])
+        sp.add_argument("--exclude-app", action="append", metavar="BUNDLE_ID", help="hide an app from capture")
+        sp.add_argument("--capture-backend", default="auto", choices=["auto", "sck"])
 
     r = sub.add_parser("run", help="run the agent loop")
     common(r)
@@ -787,14 +720,11 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--decider", help="local")
     r.add_argument("--text", help="task text")
     r.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
-    mode = r.add_mutually_exclusive_group()
-    mode.add_argument("--dry-run", action="store_true", default=True, help="print commands, inject nothing (default)")
-    mode.add_argument("--live", action="store_true", help="inject real input")
-    r.add_argument("--yes-live", action="store_true", help="skip the interactive live-mode confirmation")
+    r.add_argument("--dry-run", action="store_true", default=True, help="print commands, inject nothing (default)")
     r.add_argument("--max-turns", type=int)
     r.add_argument("--fps", type=float)
     r.add_argument("--runs-dir")
-    r.add_argument("--no-tap", action="store_true", help="disable the input monitor (dry-run only on Windows)")
+    r.add_argument("--no-tap", action="store_true", help="disable the input monitor")
     r.add_argument(
         "--no-confirm", action="store_true", help="never ask before sending, deleting, paying or entering credentials"
     )
@@ -918,12 +848,10 @@ def cmd_serve(args):
     try:
         asyncio.run(serve(args.host, args.port, cfg))
     except OSError as exc:
-        # 48 on macOS, 98 on Linux; Windows sockets report WSAEADDRINUSE (10048).
-        if exc.errno in (errno.EADDRINUSE, getattr(errno, "WSAEADDRINUSE", None)):
-            check = f"netstat -ano | findstr :{args.port}" if sys.platform == "win32" else f"lsof -i :{args.port}"
+        if exc.errno == errno.EADDRINUSE:
             print(
                 f"error: port {args.port} is already in use. Another brain may be running "
-                f"(check with: {check}), or pass --port.",
+                f"(check with: lsof -i :{args.port}), or pass --port.",
                 file=sys.stderr,
             )
             return 2

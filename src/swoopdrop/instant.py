@@ -5,7 +5,7 @@
     scroll down a [full] page | page down | scroll up 2 pages | half a page
                                -> scroll X Y 0 DY   (a page is 85% of the frame height)
     next tab | previous tab    -> press control+tab | press control+shift+tab
-    zoom in | zoom out         -> press cmd+= | press cmd+-   (ctrl on Windows and Linux)
+    zoom in | zoom out         -> press cmd+= | press cmd+-
     press <key chord>          -> press <chord>
     click | double click | right click   -> at the pointer
     type <text>                -> type "<text>"
@@ -198,7 +198,8 @@ def match(
 
     m = _ZOOM.match(low)
     if m:
-        shortcut = "cmd" if resolve_platform(platform) == "macos" else "control"  # ctrl on Windows and Linux
+        resolve_platform(platform)
+        shortcut = "cmd"
         return Intent("press", keys=(shortcut, "=") if m.group(1) == "in" else (shortcut, "-"))
 
     if verb == "press" and rest:

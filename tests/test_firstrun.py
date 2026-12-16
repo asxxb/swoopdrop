@@ -276,19 +276,3 @@ def test_serve_explains_a_busy_port_on_any_platform(monkeypatch, capsys):
     monkeypatch.setattr(server, "serve", busy)
     assert main(["serve", "--port", "8799", "--provider", "fake:demo"]) == 2
     assert "port 8799 is already in use" in capsys.readouterr().err
-
-
-def test_cli_refuses_live_with_scripted_model(capsys):
-    assert main(["run", "--live", "--yes-live", "--provider", "fake:demo", "--text", "hi", "--no-tap"]) == 2
-    assert "dry-run only" in capsys.readouterr().out
-
-
-def test_cli_live_without_a_terminal_aborts_cleanly(monkeypatch, capsys):
-    """--live with no terminal for the confirmation aborts instead of raising EOFError."""
-
-    def no_tty(prompt=""):
-        raise EOFError
-
-    monkeypatch.setattr("builtins.input", no_tty)
-    assert main(["run", "--live", "--provider", "openai-compatible:gpt-test", "--text", "hi", "--no-tap"]) == 2
-    assert "no terminal" in capsys.readouterr().out

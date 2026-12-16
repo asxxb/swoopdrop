@@ -228,10 +228,8 @@ async def drive(s: Session, ws: FakeWS, sent: list, done) -> None:
                 return
 
 
-# A deleting combo the session's own gate confirms: cmd+delete (Move to
-# Trash) under the macOS key names; on a Windows brain `delete` is forward
-# delete, and Shift+Delete (permanent delete) is the one that asks.
-DELETING_COMBOS = ("press cmd+delete", "press shift+del")
+# A deleting combo the session's own gate confirms: cmd+delete (Move to Trash).
+DELETING_COMBOS = ("press cmd+delete",)
 
 
 def confirmed_combo(session) -> str:
@@ -246,18 +244,7 @@ def confirmed_combo(session) -> str:
     raise AssertionError(f"the gate confirms none of {DELETING_COMBOS} on {gate.platform}")
 
 
-@pytest.mark.parametrize("brain_os", ["darwin", "win32"])
-def test_every_frame_of_a_fake_dry_run_session_validates(brain_os, monkeypatch):
-    # Both key-name rules run on every host: the Windows one as a brain on
-    # Windows sees it (key names and the gate follow the brain's OS when the
-    # client names no platform).
-    from types import SimpleNamespace
-
-    from swoopdrop import platforms
-    from swoopdrop.act import keys
-
-    for module in (keys, platforms):
-        monkeypatch.setattr(module, "sys", SimpleNamespace(platform=brain_os))
+def test_every_frame_of_a_fake_dry_run_session_validates():
     used = []
 
     async def run():
@@ -309,7 +296,7 @@ def test_every_frame_of_a_fake_dry_run_session_validates(brain_os, monkeypatch):
     } <= kinds
     bad = [(f["type"], errors(f)) for f in frames if errors(f)]
     assert not bad, bad
-    assert used == [{"darwin": "press cmd+delete", "win32": "press shift+del"}[brain_os]], used
+    assert used == ["press cmd+delete"], used
 
 
 # ------------------------------------------------------------------ Swift client (static)
