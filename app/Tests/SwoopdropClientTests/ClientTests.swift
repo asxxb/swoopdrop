@@ -4,6 +4,7 @@ import AVFoundation
 import CoreGraphics
 import Foundation
 import Security
+import Speech
 import Testing
 @testable import SwoopdropClient
 @testable import SwoopdropCore
@@ -1294,5 +1295,152 @@ import Testing
             #expect(overlay.model.state == .idle)
             #expect(!overlay.isTimerRunning)
         }
+    }
+
+    // MARK: On-device Speech Recognition (Commit 1)
+
+    @Test @MainActor func speechRecognitionPermissionRequestsOnceAndOpensSettingsAfterDecision() async {
+        for answer in [SFSpeechRecognizerAuthorizationStatus.authorized, .denied] {
+            var current = SFSpeechRecognizerAuthorizationStatus.notDetermined
+            var prompts = 0
+            let perm = SpeechRecognitionPermission(readStatus: { current }, request: {
+                prompts += 1
+                current = answer
+                return answer
+            })
+            await perm.resolve { Issue.record("Settings opened before prompt") }
+            #expect(prompts == 1)
+            #expect(perm.status == answer)
+            #expect(!perm.requesting)
+        }
+        var current = SFSpeechRecognizerAuthorizationStatus.denied
+        var opened = false
+        let perm = SpeechRecognitionPermission(readStatus: { current }, request: {
+            Issue.record("Should not prompt after denied")
+            return .denied
+        })
+        await perm.resolve { opened = true }
+        #expect(opened)
+        current = .authorized
+        perm.refresh()
+        #expect(perm.status == .authorized)
+    }
+
+    final class FakeSpeechSession: OnDeviceRecognitionSession {
+        var isAvailable = true
+        var supportsOnDeviceRecognition = true
+        var usedRequiresOnDeviceRecognition = true
+        var started = false
+        var ended = false
+        var released = false
+        var appendedBuffers = 0
+        var onPartial: (@Sendable (String) -> Void)?
+        var onFinal: (@Sendable (String) -> Void)?
+        var onFailure: (@Sendable (String) -> Void)?
+
+        func start(
+            onPartial: @escaping @Sendable (String) -> Void,
+            onFinal: @escaping @Sendable (String) -> Void,
+            onFailure: @escaping @Sendable (String) -> Void
+        ) throws {
+            started = true
+            self.onPartial = onPartial
+            self.onFinal = onFinal
+            self.onFailure = onFailure
+        }
+
+        func append(_ buffer: AVAudioPCMBuffer) { appendedBuffers += 1 }
+        func endAudio() { ended = true }
+        func stopAndRelease() { released = true }
+    }
+
+    final class FakeSpeechAudioEngine: SpeechAudioEngine {
+        var isRunning = false
+        var starts = 0
+        var stops = 0
+        var onBuffer: ((AVAudioPCMBuffer) -> Void)?
+
+        func start(deviceID: UInt32?, onBuffer: @escaping (AVAudioPCMBuffer) -> Void) throws {
+            starts += 1
+            isRunning = true
+            self.onBuffer = onBuffer
+        }
+
+        func stop() {
+            isRunning = false
+            stops += 1
+            onBuffer = nil
+        }
+    }
+
+    @Test @MainActor func onDeviceSpeechStreamsPartialsEnforcesOnDeviceStopsCleanlyAndFallsBackAfterTimeout() async throws {
+        // 1. Unsupported language / denied permission fail loudly without starting audio or server fallback.
+        let unsupportedSession = FakeSpeechSession()
+        unsupportedSession.supportsOnDeviceRecognition = false
+        let unsupportedEngine = FakeSpeechAudioEngine()
+        let unsupported = OnDeviceSpeechRecognizer(
+            readAuthStatus: { .authorized },
+            makeSession: { _ in unsupportedSession },
+            makeEngine: { unsupportedEngine }
+        )
+        #expect(throws: OnDeviceSpeechError.onDeviceUnsupported("Spanish")) {
+            try unsupported.start(language: "es")
+        }
+        #expect(!unsupportedSession.started && unsupportedEngine.starts == 0)
+
+        let denied = OnDeviceSpeechRecognizer(
+            readAuthStatus: { .denied },
+            makeSession: { _ in FakeSpeechSession() },
+            makeEngine: { FakeSpeechAudioEngine() }
+        )
+        #expect(throws: OnDeviceSpeechError.permissionDenied) {
+            try denied.start(language: "en")
+        }
+
+        // 2. Streams partials while held and uses final when received in time, releasing engine and session.
+        let sess1 = FakeSpeechSession()
+        let eng1 = FakeSpeechAudioEngine()
+        let rec1 = OnDeviceSpeechRecognizer(
+            finalTimeout: 0.5,
+            readAuthStatus: { .authorized },
+            makeSession: { _ in sess1 },
+            makeEngine: { eng1 }
+        )
+        var partials: [String] = []
+        var levels: [Double] = []
+        rec1.onPartial = { partials.append($0) }
+        rec1.onLevel = { levels.append($0) }
+
+        try rec1.start(language: "en")
+        #expect(rec1.running && eng1.isRunning && sess1.started && sess1.usedRequiresOnDeviceRecognition)
+        eng1.onBuffer?(sine(440, rate: 48_000, seconds: 0.1, amp: 0.4))
+        sess1.onPartial?("click Wi")
+        try await Task.sleep(nanoseconds: 30_000_000)
+        #expect(partials == ["click Wi"])
+        #expect(sess1.appendedBuffers == 1 && !levels.isEmpty)
+
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 20_000_000)
+            sess1.onFinal?("click Wi-Fi")
+        }
+        let final1 = await rec1.stop()
+        #expect(final1 == "click Wi-Fi")
+        #expect(!rec1.running && !eng1.isRunning && eng1.stops == 1 && sess1.ended && sess1.released)
+
+        // 3. If final result stalls past finalTimeout (~1s in prod, 0.08s in test), returns best partial and tears down.
+        let sess2 = FakeSpeechSession()
+        let eng2 = FakeSpeechAudioEngine()
+        let rec2 = OnDeviceSpeechRecognizer(
+            finalTimeout: 0.08,
+            readAuthStatus: { .authorized },
+            makeSession: { _ in sess2 },
+            makeEngine: { eng2 }
+        )
+        try rec2.start(language: "en")
+        sess2.onPartial?("open System Settings")
+        try await Task.sleep(nanoseconds: 30_000_000)
+        let fallback = await rec2.stop()
+        #expect(fallback == "open System Settings")
+        #expect(!rec2.running && !eng2.isRunning && sess2.ended && sess2.released)
     }
 }
