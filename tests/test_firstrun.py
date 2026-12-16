@@ -35,7 +35,6 @@ ALL_OK = [
     ("Input Monitoring", "ok", ""),
     ("Post events", "ok", ""),
     ("Accessibility", "ok", ""),
-    ("Microphone", "ok", ""),
 ]
 
 
@@ -52,13 +51,12 @@ def test_doctor_all_good(monkeypatch):
 
 def test_doctor_explains_missing_permissions_and_keys(monkeypatch):
     _clear_keys(monkeypatch)
-    perms = [("Screen Recording", "MISSING", ""), ("Accessibility", "ok", ""), ("Microphone", "DENIED", "")]
+    perms = [("Screen Recording", "MISSING", ""), ("Accessibility", "ok", "")]
     fixes = doctor_fixes(perms, set(), set(), Config(), host_app="Terminal")
     text = "\n".join(fixes)
-    assert len(fixes) == 3
+    assert len(fixes) == 2
     assert "Screen Recording is off" in text and "turn on Terminal" in text
     assert "Privacy_ScreenCapture" in text
-    assert "Microphone is blocked for Terminal" in text
     assert "No model is reachable" in text and "fake:demo" in text
     assert not any("MISSING" in f for f in fixes)
     assert doctor_notes(Config()) == []

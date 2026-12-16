@@ -80,14 +80,6 @@ def _perm_checks_macos() -> list[tuple[str, str, str]]:
     from .act.ax import is_trusted
 
     rows.append(("Accessibility", "ok" if is_trusted() else "MISSING", "AX inspect, app input injection"))
-    try:
-        import AVFoundation as AV
-
-        status = AV.AVCaptureDevice.authorizationStatusForMediaType_(AV.AVMediaTypeAudio)
-        names = {0: "not asked yet", 1: "restricted", 2: "DENIED", 3: "ok"}
-        rows.append(("Microphone", names.get(int(status), str(status)), "push-to-talk (app)"))
-    except Exception as exc:
-        rows.append(("Microphone", f"unknown ({type(exc).__name__})", "push-to-talk (app)"))
     return rows
 
 
@@ -299,13 +291,6 @@ def doctor_fixes(
     """Plain-word fixes for what `doctor` found. Empty list = nothing to fix."""
     fixes: list[str] = []
     for name, status, _why in perms:
-        if name == "Microphone":
-            if status == "DENIED":
-                fixes.append(
-                    f"Microphone is blocked for {host_app}. Only needed for push-to-talk. Turn it on in "
-                    "System Settings > Privacy & Security > Microphone, then restart the app."
-                )
-            continue
         if status == "ok" or name not in PERM_PANES:
             continue
         pane, label, effect = PERM_PANES[name]
