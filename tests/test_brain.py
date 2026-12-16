@@ -358,35 +358,35 @@ def _clicks(backend):
     return sum(e.kind == "mouse_down" for e in backend.posted)
 
 
-def test_the_same_actions_three_turns_running_stop_the_run():
-    """#95: a click that does nothing used to be posted every turn until max_turns."""
+def test_two_identical_clicks_with_no_change_stop_and_say_no_effect():
+    """Two identical clicks with no regional screen change stop with 'the click had no effect'."""
     brain, provider, backend, _ = _live("click 746 519\n")
     result = asyncio.run(brain.run("open the video"))
-    assert result.status == "stuck" and result.turns == 3
-    assert len(provider.calls) == 3 and _clicks(backend) == 2  # the third copy never ran
-    assert "click 746 519" in result.error
-    # The model was told before its third turn.
-    assert "exactly the same actions as last turn: click 746 519" in provider.calls[2]["messages"][1].content
+    assert result.status == "stuck" and result.turns == 2
+    assert len(provider.calls) == 2 and _clicks(backend) == 2
+    assert result.error == "the click had no effect"
 
 
 def test_doing_something_different_after_the_warning_continues():
-    scripts = ["click 746 519\n", "click 746 519\n", "click 100 200\n", 'done "opened"\n']
+    scripts = ["press return\n", "press return\n", "click 100 200\n", 'done "opened"\n']
     brain, provider, backend, _ = _live(
         scripts, decider=StubDecider({"risk": 0, "step_done": 0.9}), early_done_threshold=None
     )
     result = asyncio.run(brain.run("open the video"))
-    assert result.status == "done" and result.turns == 4 and _clicks(backend) == 3
+    assert result.status == "done" and result.turns == 4 and _clicks(backend) == 1
+    assert "exactly the same actions as last turn: press return" in provider.calls[2]["messages"][1].content
 
 
 def test_a_repeated_line_is_skipped_but_the_rest_of_the_turn_runs():
-    scripts = ["click 746 519\n", "click 746 519\n", 'click 746 519\ntype "cats"\n', 'done "searched"\n']
+    scripts = ["press tab\n", "press tab\n", 'press tab\ntype "cats"\n', 'done "searched"\n']
     brain, provider, backend, _ = _live(
         scripts, decider=StubDecider({"risk": 0, "step_done": 0.9}), early_done_threshold=None
     )
     result = asyncio.run(brain.run("search cats"))
-    assert result.status == "done" and _clicks(backend) == 2
+    assert result.status == "done"
+    assert sum(e.kind == "key_down" for e in backend.posted) == 2
     assert any(e.kind == "unicode" for e in backend.posted)
-    assert "click 746 519 (skipped: the same action already ran" in provider.calls[3]["messages"][1].content
+    assert "press tab (skipped: the same action already ran" in provider.calls[3]["messages"][1].content
 
 
 def _screen_moves_after_each_action(brain):
@@ -439,10 +439,57 @@ def test_the_same_click_stops_once_the_screen_stops_changing():
 
     brain.executor.execute = execute
     result = asyncio.run(brain.run("finish the setup wizard"))
-    # Clicks 1-2 turn pages, click 3 changes nothing (warned), the 4th copy is skipped.
-    assert result.status == "stuck" and result.turns == 4 and _clicks(backend) == 3
-    assert "exactly the same actions as last turn: click 900 700" in provider.calls[3]["messages"][1].content
-    assert not any("exactly the same actions" in c["messages"][1].content for c in provider.calls[:3])
+    # Clicks 1-2 turn pages, clicks 3-4 change nothing -> stopped with 'the click had no effect'.
+    assert result.status == "stuck" and result.turns == 4 and _clicks(backend) == 4
+    assert result.error == "the click had no effect"
+
+
+def test_unrelated_clock_and_cursor_motion_do_not_bypass_click_stagnation():
+    """Clock changes outside the click region and cursor motion inside it must not count as a screen change."""
+    from io import BytesIO
+    from PIL import Image, ImageDraw
+
+    def make_shot(*, clock_color=(255, 0, 0), button_color=(200, 200, 200), cursor_at=None):
+        img = Image.new("RGB", (640, 400), (240, 240, 240))
+        d = ImageDraw.Draw(img)
+        d.rectangle([560, 4, 636, 24], fill=clock_color)  # clock far from click (120, 200)
+        d.rectangle([80, 180, 160, 220], fill=button_color)
+        if cursor_at is not None:
+            cx, cy = cursor_at
+            d.rectangle([cx, cy, cx + 10, cy + 14], fill=(0, 0, 0))
+        buf = BytesIO()
+        img.save(buf, "JPEG", quality=92)
+        return buf.getvalue()
+
+    cursor_pos = [(100.0, 190.0)]
+    brain, provider, backend, _ = _live("click 120 200\n", max_turns=5)
+    brain.cursor = lambda: cursor_pos[0]
+    shot0 = make_shot(clock_color=(255, 0, 0), cursor_at=(100, 190))
+    brain.ring.clear()
+    brain.ring.push(Frame(shot0, 640, 400, 0.0, display=DisplayGeometry(1, 0, 0, 640, 400, 1.0)))
+    run = brain.executor.execute
+    ticks = iter([((0, 255, 0), (110, 195)), ((0, 0, 255), (125, 205))])
+
+    async def execute(cmd, frame):
+        res = await run(cmd, frame)
+        cc, cur = next(ticks, ((255, 255, 0), (130, 210)))
+        cursor_pos[0] = (float(cur[0]), float(cur[1]))
+        brain.ring.push(
+            Frame(
+                make_shot(clock_color=cc, cursor_at=cur),
+                640,
+                400,
+                brain.clock.now(),
+                display=DisplayGeometry(1, 0, 0, 640, 400, 1.0),
+                changed=True,
+            )
+        )
+        return res
+
+    brain.executor.execute = execute
+    result = asyncio.run(brain.run("click the button"))
+    assert result.status == "stuck" and result.turns == 2
+    assert result.error == "the click had no effect"
 
 
 def test_scrolling_that_changes_nothing_is_stuck():

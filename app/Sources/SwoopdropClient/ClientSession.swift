@@ -445,10 +445,15 @@ public final class ClientSession {
         ]
     }
 
+    static func captureShowsCursor(for mode: InputMode) -> Bool {
+        mode != .background
+    }
+
     func configCapture() -> CaptureOptions {
         var o = config.capture
         if o.targetApp == nil { o.targetApp = config.targetApp }
         o.mode = config.captureMode
+        o.showsCursor = Self.captureShowsCursor(for: config.mode)
         // Screen mode: the display the user is working on (the pointer's).
         if o.mode == .screen, let d = Displays.containing(Displays.pointer) { o.displayID = d.id }
         return o
@@ -1065,9 +1070,11 @@ public final class ClientSession {
 
     static func fallbackMapping(for cmd: WireCommand, maxEdge: Int) -> Mapping? {
         let displays = Displays.all()
+        let mainID = CGMainDisplayID()
         let chosen = cmd.target?.display.flatMap { id in displays.first { $0.id == id } }
             ?? Displays.containing(Displays.pointer)
             ?? displays.first
+            ?? (CGDisplayBounds(mainID).width > 0 ? Displays.geometry(for: mainID) : nil)
         return chosen.map { Displays.mapping(for: $0, maxEdge: maxEdge) }
     }
 

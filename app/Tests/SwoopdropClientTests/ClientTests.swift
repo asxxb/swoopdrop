@@ -1177,4 +1177,11 @@ import Testing
         let ok = ex.execute(.click(x: 50, y: 40, button: .left, count: 1), mapping: m)
         #expect(ok.ok && ok.via == "pid-events" && !poster.log.isEmpty)
     }
+
+    @Test func backgroundCaptureHidesOSCursor() {
+        #expect(!ClientSession.captureShowsCursor(for: .background))
+        #expect(ClientSession.captureShowsCursor(for: .drive))
+        #expect(ClientSession.captureShowsCursor(for: .dryRun))
+        #expect(ClientSession.captureShowsCursor(for: .guide))
+    }
 }

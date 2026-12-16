@@ -19,6 +19,7 @@ from typing import Callable, TextIO, Protocol
 from ..act.events import HeldState, OSEvent
 from ..act.executor import ExecResult
 from ..act.mapping import Mapping
+from ..capture.region import CLICK_VERBS, click_region_changed, click_target
 from ..clock import ActionTiming, SessionClock
 from .. import draw
 from ..commands import (
@@ -58,6 +59,7 @@ class BrainConfig:
     frames_per_turn: int = 1
     first_frame_timeout_s: float = 5.0
     app_response_timeout_s: float = 1.5
+    click_verify_timeout_s: float = 0.7
     dry_run: bool = True
     verify_done: bool = True
     done_threshold: float = 0.5  # step_done below this: keep going, or report unverified
@@ -253,6 +255,11 @@ class Brain:
         self._prev_actions: list[str] = []
         self._repeat_streak = 0
         self._repeat_blocked = 0
+        # Click stagnation guard: two consecutive identical clicks without a
+        # regional pixel change stop the run with "the click had no effect".
+        self._last_click_sig: tuple | None = None
+        self._click_stagnation = 0
+        self._stagnant_error: str | None = None
 
     # ------------------------------------------------------------------ utils
     def _log(self, type_: str, **fields) -> None:
@@ -504,7 +511,7 @@ class Brain:
             return
         if "draw_checked" not in timing.extra and self.refuses_draw(cmd, timing, assessment):
             return
-        if cmd.verb in MUTATING and self._repeats(cmd):
+        if cmd.verb in MUTATING and cmd.verb not in CLICK_VERBS and self._repeats(cmd):
             if assessment is not None:
                 assessment.cancel()
             timing.dispatched_t = self.clock.now()
@@ -551,6 +558,8 @@ class Brain:
             self.print(f"  DENIED {cmd.raw}: {verdict.reason}")
             self._finish_timing(timing)
             return
+        pre_frame = self.ring.newest() or frame
+        pre_cursor = self._cursor_px(pre_frame)
         res = await self.executor.execute(cmd, frame)
         timing.dispatched_t = res.posted_t if res.posted_t is not None else self.clock.now()
         if cmd.verb in MUTATING:
@@ -569,6 +578,12 @@ class Brain:
             if cmd.verb in draw.ALL_DRAW_VERBS:
                 self.draw_budget.release(cmd)  # not on screen: its kept slot is free
             self.feedback.append(f"{cmd.as_written} failed: {res.error}")
+        elif not self.cfg.dry_run and cmd.verb in CLICK_VERBS:
+            changed = await self._wait_click_region_change(cmd, pre_frame, pre_cursor)
+            self._record_click_stagnation(cmd, changed)
+        elif not self.cfg.dry_run and cmd.verb in MUTATING:
+            self._last_click_sig = None
+            self._click_stagnation = 0
         self._finish_timing(timing)
 
     def _report(self, cmd: Command, events: list[OSEvent], verdict: Verdict, timing: ActionTiming) -> None:
@@ -849,6 +864,59 @@ class Brain:
         no pointing or inspecting, no done."""
         return "say" in self._turn_verbs and self._turn_verbs <= {"say", "note", "task"}
 
+    @staticmethod
+    def _click_signature(cmd: Command) -> tuple | None:
+        if cmd.verb in ("click", "double"):
+            return (cmd.verb, cmd.args["x"], cmd.args["y"], cmd.args.get("button", "left"), cmd.args.get("count", 1))
+        if cmd.verb == "el_press":
+            return ("el_press", cmd.args.get("el"))
+        return None
+
+    def _frame_click_changed(
+        self, pre_frame: Frame, after_frame: Frame, cmd: Command, pre_cursor: tuple[int, int] | None
+    ) -> bool:
+        tgt = click_target(cmd)
+        if tgt is not None:
+            px, py, el = tgt
+            res = click_region_changed(
+                pre_frame,
+                after_frame,
+                (px, py),
+                element=el,
+                cursor_before=pre_cursor,
+                cursor_after=self._cursor_px(after_frame),
+            )
+            if res is not None:
+                return res
+        return after_frame.seq > pre_frame.seq and bool(after_frame.changed)
+
+    async def _wait_click_region_change(
+        self, cmd: Command, pre_frame: Frame, pre_cursor: tuple[int, int] | None
+    ) -> bool:
+        timeout = min(self.cfg.click_verify_timeout_s, self.cfg.app_response_timeout_s)
+        matched = await self.ring.wait_for(
+            lambda f: f.seq > pre_frame.seq and self._frame_click_changed(pre_frame, f, cmd, pre_cursor),
+            timeout,
+        )
+        return matched is not None
+
+    def _record_click_stagnation(self, cmd: Command, changed: bool) -> None:
+        sig = self._click_signature(cmd)
+        if changed:
+            self._last_click_sig = sig
+            self._click_stagnation = 0
+            return
+        if sig == self._last_click_sig:
+            self._click_stagnation += 1
+        else:
+            self._last_click_sig = sig
+            self._click_stagnation = 1
+        if self._click_stagnation >= 2:
+            self._stagnant_error = "the click had no effect"
+            self._done_summary = None
+            self.interrupt("the click had no effect")
+            self._log("click_stagnant", command=cmd.raw, repeats=self._click_stagnation)
+
     def _repeats(self, cmd: Command) -> bool:
         """Record an action line; True when it should not run: the last two
         turns ran these same actions and this turn is starting a third copy."""
@@ -1088,6 +1156,10 @@ class Brain:
                 result.status, result.error = "error", f"{type(exc).__name__}: {str(exc)[:300]}"
                 break
             result.commands += n
+            if self._stagnant_error:
+                result.status = "stuck"
+                result.error = self._stagnant_error
+                break
             if stopped and self.killswitch.stopped:
                 result.status, result.summary = "stopped", self.killswitch.reason or "stopped"
                 break

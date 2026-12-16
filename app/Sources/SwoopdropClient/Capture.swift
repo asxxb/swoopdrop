@@ -53,6 +53,9 @@ public struct CaptureOptions: Sendable {
     /// targets for the model to point at. The window mask still applies.
     public var cropToTarget = true
     public var displayID: CGDirectDisplayID = CGMainDisplayID()
+    /// Whether ScreenCaptureKit renders the OS cursor into frames.
+    /// Hidden in Background mode so the user's pointer cannot mask missing click effects.
+    public var showsCursor = true
     public init() {}
 }
 
@@ -202,7 +205,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, options.maxFPS.rounded())))
         cfg.pixelFormat = kCVPixelFormatType_32BGRA
-        cfg.showsCursor = true
+        cfg.showsCursor = options.showsCursor
         cfg.queueDepth = 3
         return cfg
     }
