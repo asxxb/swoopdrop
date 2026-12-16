@@ -41,9 +41,13 @@ struct TaskRecord: Identifiable, Codable, Equatable {
 struct PendingText: Equatable, ExpressibleByStringLiteral {
     var text: String
     var replay = false
-    init(text: String, replay: Bool = false) {
+    var pointer: ClientState.Point? = nil
+    var spoken = false
+    init(text: String, replay: Bool = false, pointer: ClientState.Point? = nil, spoken: Bool = false) {
         self.text = text
         self.replay = replay
+        self.pointer = pointer
+        self.spoken = spoken
     }
     init(stringLiteral value: String) { self.init(text: value) }
 }
@@ -309,8 +313,8 @@ final class AppState: ObservableObject {
     var pendingText: [PendingText] = []
     var forcedMode: InputMode?
     var session: ClientSession?
-    let mic = MicStreamer()
-    var audioSeq: UInt32 = 0
+    lazy var speechRecognizer: SpeechTranscribing = OnDeviceSpeechRecognizer()
+    var readPointer: () -> CGPoint = { Displays.pointer }
     var confirmStarted: [String: Date] = [:]
     /// The brain session task and command ids belong to (set on connect).
     var brainSession: String?
@@ -696,7 +700,7 @@ final class AppState: ObservableObject {
             self.sendMemory()  // before any queued request, so its plan gets it
             let queued = self.pendingText
             self.pendingText.removeAll()
-            queued.forEach { self.session?.sendText($0.text, replay: $0.replay) }
+            queued.forEach { self.session?.sendText($0.text, replay: $0.replay, pointer: $0.pointer, spoken: $0.spoken) }
         }
         s.events.disconnected = { [weak self, weak s] why in
             // A session we closed on purpose (reconnect, demo) reports late; ignore it.
@@ -803,37 +807,60 @@ final class AppState: ObservableObject {
         session?.userStop()
     }
 
-    /// Push to talk: hold ⌃Space.
+    /// Push to talk: hold ⌃Space. Uses macOS on-device speech recognition;
+    /// streams partials locally and sends only the final transcript on release.
     func startListening() {
         session?.stopSpeaking()  // the talk shortcut silences Swoopdrop at once
         guard !listening else { return }
         guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
         if session == nil || status != .connected { connect() }
         session?.resumeInput()
-        mic.onLevel = { [weak self] lv in DispatchQueue.main.async { self?.overlay.model.setMicLevel(lv) } }
-        mic.onChunk = { [weak self] c in
-            guard let self else { return }
-            self.audioSeq &+= 1
-            self.session?.sendAudio(c, seq: self.audioSeq)
+        speechRecognizer.onLevel = { [weak self] lv in self?.overlay.model.setMicLevel(lv) }
+        speechRecognizer.onPartial = { [weak self] partial in self?.overlay.model.transcript(partial) }
+        speechRecognizer.onError = { [weak self] msg in
+            guard let self, self.listening else { return }
+            self.listening = false
+            self.session?.microphoneOpen = false
+            self.overlay.model.setMicLevel(0)
+            Task { @MainActor in
+                _ = await self.speechRecognizer.stop()
+                self.overlay.model.showError(msg)
+            }
         }
-        mic.deviceID = chosenMicrophone
+        speechRecognizer.deviceID = chosenMicrophone
         do {
-            try mic.start()
+            try speechRecognizer.start(language: voiceLanguage)
             listening = true
             session?.microphoneOpen = true
             overlay.model.set(state: .listening)
         } catch {
-            overlay.model.showError("Microphone unavailable")
+            overlay.model.showError(error.localizedDescription)
         }
     }
 
     func stopListening() {
         guard listening else { return }
-        mic.stop()
+        let pointer = readPointer()
+        let pt = ClientState.Point(x: Double(pointer.x).rounded(), y: Double(pointer.y).rounded())
         listening = false
         session?.microphoneOpen = false
-        session?.endAudio()
+        overlay.model.setMicLevel(0)
         overlay.model.set(state: .thinking)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let transcript = await self.speechRecognizer.stop()
+            let clean = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty else {
+                self.overlay.model.showError("No speech heard")
+                return
+            }
+            if let session = self.session, self.status == .connected, self.disclosureAccepted {
+                session.sendSpokenText(clean, pointer: pointer)
+            } else {
+                self.pendingText.append(PendingText(text: clean, replay: false, pointer: pt, spoken: true))
+                if self.status != .connecting { self.connect() }
+            }
+        }
     }
 
     // MARK: - Companion: microphone, answer, memory

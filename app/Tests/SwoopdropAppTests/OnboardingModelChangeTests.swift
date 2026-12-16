@@ -1,4 +1,5 @@
 import Foundation
+import SwoopdropClient
 import SwoopdropCore
 import Testing
 @testable import SwoopdropApp
@@ -106,4 +107,75 @@ import Testing
 @Test func demoLineDoesNotPromiseNothingLeavesTheMac() {
     #expect(OnboardingView.demoLine.hasPrefix("Demo runs on this Mac and never acts."))
     #expect(!OnboardingView.demoLine.contains("Nothing leaves"))
+}
+
+final class StubSpeechTranscriber: SpeechTranscribing {
+    var deviceID: UInt32?
+    var onPartial: ((String) -> Void)?
+    var onLevel: ((Double) -> Void)?
+    var onError: ((String) -> Void)?
+    var running = false
+    var errorToThrow: Error?
+    var finalText = ""
+    var stopCalls = 0
+    var startedLanguages: [String] = []
+
+    func start(language: String) throws {
+        startedLanguages.append(language)
+        if let errorToThrow { throw errorToThrow }
+        running = true
+    }
+
+    func stop() async -> String {
+        stopCalls += 1
+        running = false
+        return finalText
+    }
+}
+
+@MainActor
+@Test func pushToTalkStreamsPartialsStopsAtIdleAndQueuesTranscriptWithPointer() async throws {
+    let state = onboardingState()
+    state.status = .off
+    state.voiceLanguage = "en"
+    state.readPointer = { CGPoint(x: 245.4, y: 180.6) }
+
+    let fake = StubSpeechTranscriber()
+    fake.finalText = "click Wi-Fi"
+    state.speechRecognizer = fake
+
+    state.startListening()
+    #expect(state.listening)
+    #expect(fake.running)
+    #expect(fake.startedLanguages == ["en"])
+
+    fake.onPartial?("click Wi")
+    #expect(state.overlay.model.bubble?.text == "click Wi")
+    #expect(state.overlay.model.bubble?.style == .transcript)
+
+    state.stopListening()
+    #expect(!state.listening)
+    #expect(state.overlay.model.micLevel == 0)
+
+    for _ in 0..<20 where fake.stopCalls == 0 {
+        try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+    #expect(fake.stopCalls == 1)
+    #expect(!fake.running)
+    #expect(state.pendingText.count == 1)
+    #expect(state.pendingText[0] == PendingText(
+        text: "click Wi-Fi",
+        replay: false,
+        pointer: ClientState.Point(x: 245, y: 181),
+        spoken: true
+    ))
+
+    // Unsupported language error shows clearly on companion and never opens listening state.
+    let broken = StubSpeechTranscriber()
+    broken.errorToThrow = OnDeviceSpeechError.onDeviceUnsupported("Arabic")
+    state.speechRecognizer = broken
+    state.startListening()
+    #expect(!state.listening)
+    #expect(state.overlay.model.state == .error)
+    #expect(state.overlay.model.labelText.contains("On-device speech"))
 }

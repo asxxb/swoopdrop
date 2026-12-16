@@ -1443,4 +1443,24 @@ import Testing
         #expect(fallback == "open System Settings")
         #expect(!rec2.running && !eng2.isRunning && sess2.ended && sess2.released)
     }
+
+    @Test @MainActor func spokenTranscriptSendsTypedCommandWithPointerAndZeroAudio() throws {
+        let overlay = OverlayController()
+        let session = ClientSession(config: SessionConfig(), overlay: overlay)
+        session.readPointer = { CGPoint(x: 132.4, y: 74.6) }
+
+        var sent: [Envelope] = []
+        session.connection.sentTap = { sent.append($0) }
+
+        session.sendSpokenText("click")
+        #expect(session.connection.sentFrames == 0)
+        #expect(sent.count == 1)
+        let env = try #require(sent.first)
+        #expect(env.type == EventType.inputTextAppend)
+        let payload = try env.payload(InputTextAppend.self)
+        #expect(payload.text == "click")
+        #expect(payload.pointer == ClientState.Point(x: 132, y: 75))
+        #expect(payload.spoken == true)
+        #expect(payload.replay == nil)
+    }
 }

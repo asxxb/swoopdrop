@@ -452,9 +452,21 @@ class Session:
                 replay = d.get("replay", False)
                 if not isinstance(replay, bool):
                     raise ValueError("invalid replay flag")
+                spoken = d.get("spoken", False)
+                if not isinstance(spoken, bool):
+                    raise ValueError("invalid spoken flag")
+                text = d["text"]
+                if spoken:
+                    text = clean_transcript(text)
+                    if not text:
+                        await self.emit("error", code="audio", message="No speech heard")
+                        return
+                    if is_stop(text):
+                        await self.stop()
+                        return
                 # Typed by the user, unless it is a History replay: a replayed
                 # title may be model text, so it never becomes a user task.
-                await self.start(d["text"], user=not replay)
+                await self.start(text, user=not replay)
             case "client.state":
                 held = d.get("held", [])
                 if not isinstance(held, list) or not all(isinstance(k, str) for k in held):

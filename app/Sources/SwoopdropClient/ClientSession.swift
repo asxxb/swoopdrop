@@ -474,9 +474,19 @@ public final class ClientSession {
 
     /// `replay: true` (History's replay) asks the brain to start it as a
     /// model task: the title may be model text, so it is never remembered.
-    public func sendText(_ text: String, replay: Bool = false) {
+    public func sendText(_ text: String, replay: Bool = false, pointer: ClientState.Point? = nil, spoken: Bool = false) {
         resumeInput()
-        send(EventType.inputTextAppend, InputTextAppend(text: text, replay: replay ? true : nil))
+        send(EventType.inputTextAppend,
+             InputTextAppend(text: text, replay: replay ? true : nil, pointer: pointer, spoken: spoken ? true : nil))
+    }
+
+    /// Push-to-talk transcript transcribed on-device: carries the pointer at
+    /// key release so spoken instant commands ("click") land where pointed,
+    /// while sending no audio over the socket.
+    public func sendSpokenText(_ text: String, pointer: CGPoint? = nil) {
+        let p = pointer ?? readPointer()
+        let pt = ClientState.Point(x: Double(p.x).rounded(), y: Double(p.y).rounded())
+        sendText(text, replay: false, pointer: pt, spoken: true)
     }
 
     public func sendAudio(_ chunk: Data, seq: UInt32) {

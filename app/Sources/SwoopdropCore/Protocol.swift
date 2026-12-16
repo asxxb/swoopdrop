@@ -248,9 +248,13 @@ public struct InputNack: Codable, Equatable, Sendable {
 public struct InputTextAppend: Codable, Equatable, Sendable {
     public var text: String
     public var replay: Bool?
-    public init(text: String, replay: Bool? = nil) {
+    public var pointer: ClientState.Point?
+    public var spoken: Bool?
+    public init(text: String, replay: Bool? = nil, pointer: ClientState.Point? = nil, spoken: Bool? = nil) {
         self.text = text
         self.replay = replay
+        self.pointer = pointer
+        self.spoken = spoken
     }
 }
 

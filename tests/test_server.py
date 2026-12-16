@@ -555,3 +555,46 @@ def test_session_click_wifi_single_action_finishes_without_done_line(monkeypatch
             assert labels[-1] == "Listening"
 
     asyncio.run(run())
+
+
+def test_spoken_text_append_sends_pointer_and_honors_stop_words(monkeypatch):
+    from swoopdrop.providers.fake import FakeProvider
+
+    gate = asyncio.Event()
+
+    class HoldingPlanner(FakeProvider):
+        async def stream(self, *a, **kw):
+            yield "wait 50\n"
+            await gate.wait()
+            yield 'done "ok"\n'
+
+    async def run():
+        async with client(
+            "dry-run",
+            displays=[dict(id=7, width_pt=1280, height_pt=800, scale=2, origin=[0, 0])],
+        ) as (ws, s):
+            # 1. Instant command sent as spoken text carries the pointer at key release.
+            await send(ws, "input.text.append", text="click", pointer={"x": 640, "y": 400}, spoken=True)
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c["line"] == "click 64 48"
+            await ack(ws, c)
+            await until(ws, "task.updated", state="done")
+
+            # 2. Spoken noise tag does not start a task.
+            await send(ws, "input.text.append", text="[BLANK_AUDIO]", spoken=True)
+            err = await until(ws, "error", code="audio")
+            assert err["message"] == "No speech heard"
+
+        # 3. Spoken stop word stops an active running task instead of failing as busy.
+        monkeypatch.setattr("swoopdrop.server.session.get_provider", lambda *_: HoldingPlanner())
+        async with client("dry-run") as (ws, s):
+            await send(ws, "input.text.append", text="wait a second")
+            first_cmd = (await until(ws, "computer.commands"))["cmds"][0]
+            await ack(ws, first_cmd)
+            await send(ws, "input.text.append", text="Stop.", spoken=True)
+            await until(ws, "computer.label.updated", label="Paused")
+            upd = await until(ws, "task.updated", state="stopped")
+            assert upd["state"] == "stopped"
+            gate.set()
+
+    asyncio.run(run())
