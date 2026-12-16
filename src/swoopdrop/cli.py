@@ -550,40 +550,6 @@ def cmd_replay(args) -> int:
     return 1 if incomplete else 0
 
 
-# ----------------------------------------------------------------------- bench
-def cmd_bench(args) -> int:
-    from .capture.backends import make_backend
-    from .capture.displays import pick_display
-    from .capture.gate import encode_jpeg
-
-    cfg = _config_from_args(args)
-    try:
-        display = pick_display(cfg.display)
-        backend = make_backend(args.capture_backend, cfg.exclude_bundle_ids)
-    except Exception as exc:
-        print(f"capture unavailable: {exc}", file=sys.stderr)
-        return 2
-    grabs, encs, sizes = [], [], []
-    for _ in range(args.n):
-        t0 = time.perf_counter()
-        img = backend.grab(display, cfg.max_edge)
-        t1 = time.perf_counter()
-        jpeg = encode_jpeg(img, cfg.jpeg_quality)
-        t2 = time.perf_counter()
-        grabs.append((t1 - t0) * 1000)
-        encs.append((t2 - t1) * 1000)
-        sizes.append(len(jpeg))
-    med = lambda xs: sorted(xs)[len(xs) // 2]  # noqa: E731
-    print(
-        f"capture {backend.name}: {img.width}x{img.height}, grab median {med(grabs):.1f} ms, "
-        f"jpeg q{cfg.jpeg_quality} median {med(encs):.1f} ms, {med(sizes) // 1024} KB"
-    )
-    if args.provider:
-        for _ in range(args.provider_n):
-            print(f"{args.provider}: {asyncio.run(_ping(args.provider, cfg))}")
-    return 0
-
-
 # ------------------------------------------------------------------------ main
 STT_LANGUAGE_HELP = (
     "spoken language as an ISO 639-1 code (es, fr, de, pt-BR, ar, hi, zh, ja, ko, ru ...) "
@@ -633,12 +599,6 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument("run", nargs="?", default="runs", help="run file or runs/ directory (latest)")
     rp.set_defaults(func=cmd_replay)
 
-    b = sub.add_parser("bench", help="measure capture and provider latency")
-    common(b)
-    b.add_argument("-n", type=int, default=10)
-    b.add_argument("--provider", help="also ping this provider")
-    b.add_argument("--provider-n", type=int, default=3)
-    b.set_defaults(func=cmd_bench)
     serve = sub.add_parser("serve", help="listen for v1 app sessions")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8765)
