@@ -276,6 +276,19 @@ async def ack(ws, c, ok=True, error=None):
     await send(ws, "computer.command.results", results=[r])
 
 
+def test_no_network_blocks_own_listeners_on_macos(monkeypatch):
+    net = NoNetwork(monkeypatch)
+    with socket.socket() as server:
+        server.bind(("127.0.0.1", 0))
+        server.listen()
+        own = server.getsockname()
+        blocked = [own, ("127.0.0.1", 9), ("127.0.0.2", own[1])]
+        for address in blocked:
+            with socket.socket() as outside, pytest.raises(AssertionError, match="network call"):
+                outside.connect(address)
+    assert net.calls == [("connect", a) for a in blocked]
+
+
 def test_done_check_scroll_down_text_to_posted_event_under_50_ms_no_network(monkeypatch):
     """Done check: typed "scroll down" -> `computer.commands` posted to the
     client and acknowledged, under 50 ms, with zero network calls."""

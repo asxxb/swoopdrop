@@ -268,3 +268,40 @@ def test_serve_explains_a_busy_port_on_any_platform(monkeypatch, capsys):
     monkeypatch.setattr(server, "serve", busy)
     assert main(["serve", "--port", "8799", "--provider", "fake:demo"]) == 2
     assert "port 8799 is already in use" in capsys.readouterr().err
+
+
+def test_cli_dry_run_on_secondary_monitor(monkeypatch, tmp_path, capsys):
+    from swoopdrop import cli
+    from swoopdrop.act import backend
+    from swoopdrop.capture import backends, displays
+    from swoopdrop.types import DisplayGeometry
+
+    display = DisplayGeometry(2, -1280, -80, 1280, 720, 1, False)
+    grabbed = []
+
+    class FakeSCKBackend:
+        name = "screencapturekit"
+
+        def grab(self, d, max_edge):
+            grabbed.append(d)
+            return Image.new("RGB", (1280, 720))
+
+    monkeypatch.setattr(displays, "list_displays", lambda: [display])
+    monkeypatch.setattr(displays, "cursor_position", lambda: (-100, 100))
+    monkeypatch.setattr(backends, "make_backend", lambda *_a, **_kw: FakeSCKBackend())
+    monkeypatch.setattr(backend, "live_backend", lambda: pytest.fail("unexpected live input"))
+    monkeypatch.setattr(
+        cli,
+        "load_config",
+        lambda *_: Config(
+            provider="fake:demo",
+            decider="local",
+            data_dir=str(tmp_path),
+            runs_dir=str(tmp_path),
+        ),
+    )
+    assert cli.main(["run", "--text", "demo", "--no-tap"]) == 0
+    assert grabbed == [display]
+    output = capsys.readouterr().out
+    assert "dry-run (nothing is injected)" in output
+    assert "mouse_move(-639.5,280.5)" in output

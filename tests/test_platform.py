@@ -6,6 +6,7 @@ import pytest
 
 from swoopdrop import instant
 from swoopdrop.brain.prompt import GUIDE_PROMPT, SYSTEM_PROMPT, system_prompt
+from swoopdrop.commands import parse_line
 from swoopdrop.config import Config
 from swoopdrop.safety.gate import SafetyGate
 from swoopdrop.server.dispatch import WireGate
@@ -46,6 +47,14 @@ def test_session_create_reads_the_platform():
 def test_gate_rejects_unknown_platform():
     with pytest.raises(ValueError):
         SafetyGate(platform="os2")
+
+
+def test_macos_gate_rules_and_navigation_shortcuts():
+    mac = SafetyGate(platform="macos")
+    assert mac.rule_check(parse_line("press shift+del")) is None
+    assert mac.rule_check(parse_line('type "del /f /s /q *"')) is None
+    assert mac.needs_risk_check(parse_line("press ctrl+l"))
+    assert not mac.needs_risk_check(parse_line("press cmd+l"))
 
 
 def test_instant_zoom_uses_cmd_on_macos():
