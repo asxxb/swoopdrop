@@ -553,7 +553,7 @@ def cmd_replay(args) -> int:
 # ------------------------------------------------------------------------ main
 STT_LANGUAGE_HELP = (
     "spoken language as an ISO 639-1 code (es, fr, de, pt-BR, ar, hi, zh, ja, ko, ru ...) "
-    "or auto (default): sent to speech-to-text and named in the planner prompt"
+    "or auto (default): used for Apple Speech in Swoopdrop.app and named in the planner prompt"
 )
 
 

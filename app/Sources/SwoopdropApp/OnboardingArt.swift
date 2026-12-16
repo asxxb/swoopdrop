@@ -138,10 +138,11 @@ struct ShareArt: View {
 struct PermissionsArt: View {
     let granted: [Bool]
     var body: some View {
-        HStack(spacing: 26) {
-            tile("hand.tap.fill", "Act", granted[0])
-            tile("rectangle.dashed.badge.record", "See", granted[1])
-            tile("mic.fill", "Hear", granted[2])
+        HStack(spacing: 22) {
+            tile("hand.tap.fill", "Act", granted.count > 0 ? granted[0] : false)
+            tile("rectangle.dashed.badge.record", "See", granted.count > 1 ? granted[1] : false)
+            tile("mic.fill", "Hear", granted.count > 2 ? granted[2] : false)
+            tile("waveform", "Speech", granted.count > 3 ? granted[3] : false)
         }
         .environment(\.colorScheme, .light)
     }

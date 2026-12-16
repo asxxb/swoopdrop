@@ -274,7 +274,7 @@ struct OnboardingView: View {
 
     var footerNote: String? {
         switch flow.step {
-        case .permissions: return "\(grantedCount) of 3 allowed"
+        case .permissions: return "\(grantedCount) of 4 allowed"
         case .firstTry where !flow.canFinish(facts): return "Agree to what is sent first"
         default: return nil
         }
@@ -404,7 +404,7 @@ struct OnboardingView: View {
                 Label("Could not save to Keychain. Try again.", systemImage: "exclamationmark.triangle.fill")
                     .font(.callout).foregroundStyle(OB.ink)
             }
-            Text("Shared for planner and speech-to-text. Kept as \(BrainLaunch.apiKeyAccount) in your login Keychain.")
+            Text("Kept as \(BrainLaunch.apiKeyAccount) in your login Keychain for the model.")
                 .font(.callout).foregroundStyle(OB.ink2)
         }
     }
@@ -785,7 +785,7 @@ struct OnboardingView: View {
             case .welcome: EmptyView()
             case .model: ModelArt(demoMode: state.demoMode)
             case .share: ShareArt(recipients: state.shownRecipients, privateApp: state.captureMode == .app ? (state.sharedApp ?? "One app") : nil)
-            case .permissions: PermissionsArt(granted: [axGranted, screenGranted, micGranted])
+            case .permissions: PermissionsArt(granted: [axGranted, screenGranted, micGranted, speechGranted])
             case .voice: VoiceArt()
             case .modes: ModesArt()
             case .firstTry: PracticeStage(phase: guide)

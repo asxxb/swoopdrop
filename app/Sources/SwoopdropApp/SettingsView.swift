@@ -117,7 +117,6 @@ struct SettingsView: View {
                 .pickerStyle(.segmented)
             }
             startupSection
-            safetySection
             brainSection
             Section(header: FormHeader("Setup")) {
                 LabeledContent("Onboarding") {
@@ -282,7 +281,7 @@ struct SettingsView: View {
                         Button("Use configured model") { state.useConfiguredModel() }
                     }
                 }
-                Text("One API key in your login Keychain (\(BrainLaunch.apiKeyAccount)) is shared by the planner and speech-to-text, and handed only to the brain Swoopdrop starts on this Mac. Model choices load from <base URL>/models with fallback '\(BrainLaunch.fallbackModel)'.")
+                Text("The API key in your login Keychain (\(BrainLaunch.apiKeyAccount)) is used for the planner and handed only to the brain Swoopdrop starts on this Mac. Model choices load from <base URL>/models with fallback '\(BrainLaunch.fallbackModel)'.")
                     .font(T.callout).foregroundStyle(P.ink2)
             }
         }

@@ -1,4 +1,4 @@
-"""Live input injection with Quartz CGEvent. Only used with --live.
+"""Input injection with Quartz CGEvent.
 
 Every event we post carries OUR_TAG in kCGEventSourceUserData so the
 listen-only tap in `interrupt.py` can tell agent input from user input.

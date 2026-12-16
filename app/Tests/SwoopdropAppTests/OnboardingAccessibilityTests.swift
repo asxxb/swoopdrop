@@ -133,3 +133,12 @@ let expectedLabels: [OnboardingStep: [String]] = [
     }
     Issue.record("Swoopdrop-Info.plist not found")
 }
+
+@MainActor
+@Test func permissionsFooterCountsAllFourPermissions() {
+    let state = onboardingState()
+    let all = OnboardingView(state: state, flow: .walked(to: .permissions), previewGrants: [true, true, true, true])
+    #expect(all.footerNote == "4 of 4 allowed")
+    let three = OnboardingView(state: state, flow: .walked(to: .permissions), previewGrants: [true, true, true, false])
+    #expect(three.footerNote == "3 of 4 allowed")
+}

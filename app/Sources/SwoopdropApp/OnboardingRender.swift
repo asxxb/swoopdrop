@@ -37,7 +37,7 @@ enum OnboardingRender {
         Shot(name: "3-share", step: .share),
         Shot(name: "3-share-private", step: .share) { s in s.captureMode = .app; s.privateApp = "Safari" },
         Shot(name: "4-permissions", step: .permissions),
-        Shot(name: "4-permissions-all", step: .permissions, grants: [true, true, true]),
+        Shot(name: "4-permissions-all", step: .permissions, grants: [true, true, true, true]),
         Shot(name: "5-voice", step: .voice),
         Shot(name: "5-voice-spoken", step: .voice) { s in s.voiceOn = true },
         Shot(name: "6-modes", step: .modes),
