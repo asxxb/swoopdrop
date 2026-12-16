@@ -19,9 +19,6 @@ classifiers = [
 # Exact pins on purpose: this tool injects input into your computer, so the
 # dependency set is fixed and reviewed. Bump deliberately.
 dependencies = [
-  "cffi==2.1.1",
-  "pycparser==3.12",
-  "cryptography==51.0.1",
   "httpx==0.29.0",
   "anyio==4.16.0",
   "certifi==2026.11.20",
@@ -64,10 +61,6 @@ swoopdrop = "swoopdrop.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
-
-[tool.setuptools.package-data]
-# update_keys.json: public keys that sign the update manifest (design: src/swoopdrop/update.py).
-swoopdrop = ["update_keys.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

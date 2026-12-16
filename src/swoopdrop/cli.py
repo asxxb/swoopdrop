@@ -1,4 +1,4 @@
-"""swoopdrop run | doctor | replay | bench | serve | update"""
+"""swoopdrop run | doctor | replay | bench | serve"""
 
 from __future__ import annotations
 
@@ -826,9 +826,6 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
     serve.add_argument("--runs-dir", help="write a JSONL timing log per app session here (local only)")
     serve.set_defaults(func=cmd_serve)
-    from .update import add_parser as add_update_parser
-
-    add_update_parser(sub)  # swoopdrop update check|download (design: src/swoopdrop/update.py)
     return p
 
 

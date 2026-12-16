@@ -26,9 +26,6 @@ struct PopoverView: View {
             if let note = state.talkMovedNote ?? state.shortcutNote {
                 shortcutNotice(note, dismissable: state.talkMovedNote != nil).padding(.horizontal, 14).padding(.top, 6)
             }
-            if let note = state.updateNote {
-                updateNotice(note).padding(.horizontal, 14).padding(.top, 6)
-            }
             mode.padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 12)
             if let a = state.answer {
                 Divider().overlay(P.hairline)
@@ -182,18 +179,6 @@ struct PopoverView: View {
                 Button("Change") { openSettings() }.buttonStyle(LinkButton())
             }
         }
-    }
-
-    /// The opt-in daily check found a newer release: it only tells, the user downloads.
-    func updateNotice(_ note: String) -> some View {
-        HStack(alignment: .top, spacing: 6) {
-            Image(systemName: "arrow.down.circle").font(.system(size: 10)).foregroundStyle(P.sky)
-            Text(note).font(T.caption).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            Button("Download…") { state.openUpdate() }.buttonStyle(LinkButton())
-            Button("Later") { state.updateNote = nil }.buttonStyle(LinkButton())
-        }
-        .accessibilityElement(children: .contain)
     }
 
     var mode: some View {
