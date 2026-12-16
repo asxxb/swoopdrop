@@ -7,6 +7,7 @@ import Testing
     #expect(activity.displayLabel == .idle)
     #expect(!activity.isActive)
     #expect(StatusIcon.image(running: activity.isActive).isTemplate)
+    #expect(StatusIcon.image(running: true).isTemplate)
 }
 
 @Test(arguments: [BuddyState.idle, .listening])

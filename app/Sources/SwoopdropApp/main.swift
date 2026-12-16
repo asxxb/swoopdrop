@@ -309,29 +309,26 @@ enum AppWindows {
     }
 }
 
-/// Menu-bar icon: template outline, with a graphite dot during tasks or microphone capture.
+/// Menu-bar icon: monochrome template outline of SwoopCursor (no glow), with a template dot while running.
 enum StatusIcon {
     static func image(running: Bool) -> NSImage {
         let size = NSSize(width: 18, height: 18)
         let img = NSImage(size: size, flipped: true) { _ in
-            let k: CGFloat = 14 / 28
-            let p = NSBezierPath()
-            func pt(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: 2 + x * k, y: 2 + y * k) }
-            p.move(to: pt(3, 3))
-            p.line(to: pt(18.43, 7.34))
-            p.appendArc(withCenter: pt(16, 16), radius: 9 * k, startAngle: atan2(7.34 - 16, 18.43 - 16) * 180 / .pi,
-                        endAngle: atan2(18.43 - 16, 7.34 - 16) * 180 / .pi, clockwise: false)
-            p.close()
+            let cursorW: CGFloat = 13.5
+            let cursorH = cursorW * SwoopCursorShape.aspect
+            let rect = CGRect(x: 2, y: (size.height - cursorH) / 2, width: cursorW, height: cursorH)
+            let p = NSBezierPath(cgPath: SwoopCursorShape().path(in: rect).cgPath)
+            p.lineJoinStyle = .round
             p.lineWidth = 1.4
             NSColor.black.setStroke()
             p.stroke()
             if running {
-                NSColor(srgbRed: 0.45, green: 0.49, blue: 0.56, alpha: 1).setFill()
-                NSBezierPath(ovalIn: NSRect(x: 13, y: 13, width: 4, height: 4)).fill()
+                NSColor.black.setFill()
+                NSBezierPath(ovalIn: NSRect(x: 13, y: 12.5, width: 3.5, height: 3.5)).fill()
             }
             return true
         }
-        img.isTemplate = !running
+        img.isTemplate = true
         return img
     }
 }
