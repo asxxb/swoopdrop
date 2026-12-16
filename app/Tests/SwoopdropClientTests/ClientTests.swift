@@ -1128,4 +1128,33 @@ import Testing
         #expect(frontReads == 4)
         #expect(pointerReads == 1)
     }
+
+    @Test func resolveAXClickUsesLocalFallbackAndLogsAXError() {
+        let ex = Executor(mode: .background, poster: RecordingPoster())
+        let point = CGPoint(x: 120, y: 20)
+
+        // When coarse hit has no AXPress, local fallback resolves an actionable element and succeeds.
+        let hit = Executor.AXClickNode(role: "AXGroup", actions: [])
+        let switchNode = Executor.AXClickNode(
+            role: "AXSwitch",
+            actions: [kAXPressAction],
+            summary: ["role": "AXSwitch", "title": "Wi-Fi"],
+            performPress: { .success }
+        )
+        let okRes = ex.resolveAXClick(hit: hit, localLookup: { _ in switchNode }, planned: [], cursor: point)
+        #expect(okRes.outcome?.ok == true)
+        #expect(okRes.outcome?.via == "ax-press")
+        #expect(okRes.outcome?.observed["title"] == "Wi-Fi")
+
+        // When AXUIElementPerformAction returns an AXError, resolveAXClick reports the AXError code for logging.
+        let broken = Executor.AXClickNode(
+            role: "AXTab",
+            actions: [kAXPressAction],
+            performPress: { .cannotComplete }
+        )
+        let errRes = ex.resolveAXClick(hit: broken, localLookup: { _ in nil }, planned: [], cursor: point)
+        #expect(errRes.outcome == nil)
+        #expect(errRes.axError?.contains("cannotComplete (-25204)") == true)
+        #expect(errRes.logDetail?.contains("AXPress AXTab failed: cannotComplete (-25204)") == true)
+    }
 }

@@ -366,3 +366,52 @@ def test_session_table_json_roundtrip():
     raw = json.loads(json.dumps(payload(dict(FIELD, enabled=True, value="Je"), SEARCH)))
     t = parse_table(raw)
     assert isinstance(t, ElementTable) and t.get(1)["value"] == "Je" and "enabled" not in t.get(1)
+
+
+def test_click_snaps_to_press_element_when_table_matches(monkeypatch):
+    # Single left click hitting SEARCH (#2: x=90..120, y=10..26) snaps to `press #2`.
+    # Right click, click on disabled element, and click outside elements keep coordinates.
+    disabled = dict(n=5, role="AXButton", title="Off", x=60, y=50, w=30, h=16, enabled=False)
+    planner = FakeProvider(
+        script=[
+            'click 105 18\nclick 105 18 right\nclick 75 58\nclick 110 80\ndone "clicked"\n'
+        ]
+    )
+    monkeypatch.setattr("swoopdrop.server.session.get_provider", lambda *_: planner)
+
+    async def run():
+        async with client(decider="local") as (ws, s):
+            await send(ws, "ax.elements", **payload(FIELD, SEARCH, RESULT, disabled))
+            await asyncio.sleep(0.05)
+            await send(ws, "input.text.append", text="click search")
+            sent = []
+            for _ in range(5):
+                c = (await until(ws, "computer.commands"))["cmds"][0]
+                sent.append(c)
+                await send(ws, "computer.command.results", results=[dict(cmd_id=c["cmd_id"], at=1, ok=True)])
+            await until(ws, "task.updated", state="done")
+            assert sent[0]["line"] == "press #2" and sent[0]["element"] == dict(table="t1", n=2)
+            assert sent[1]["line"] == "click 105 18 right" and "element" not in sent[1]
+            assert sent[2]["line"] == "click 75 58" and "element" not in sent[2]
+            assert sent[3]["line"] == "click 110 80" and "element" not in sent[3]
+
+    asyncio.run(run())
+
+
+def test_click_snapped_to_press_element_keeps_confirmation_gate(monkeypatch):
+    # Clicking SEND (#3: x=4..34, y=60..76) snaps to `press #3 (button "Send")`
+    # and still triggers confirmation.
+    planner = FakeProvider(script=['click 19 68\ndone "sent"\n'])
+    monkeypatch.setattr("swoopdrop.server.session.get_provider", lambda *_: planner)
+
+    async def run():
+        async with client(decider="local") as (ws, s):
+            await send(ws, "ax.elements", **payload(FIELD, SEARCH, SEND))
+            await asyncio.sleep(0.05)
+            await send(ws, "input.text.append", text="send")
+            q = await until(ws, "confirm.request")
+            assert q["summary"] == 'press #3 (button "Send")'
+            await send(ws, "confirm.reply", confirm_id=q["confirm_id"], approved=False)
+            await until(ws, "task.updated", state="stopped")
+
+    asyncio.run(run())

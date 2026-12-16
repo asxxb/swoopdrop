@@ -98,7 +98,35 @@ public struct AXNode: CustomStringConvertible {
 
     @discardableResult
     public func perform(_ action: String) -> Bool {
-        AXUIElementPerformAction(element, action as CFString) == .success
+        performAction(action) == .success
+    }
+
+    public func performAction(_ action: String) -> AXError {
+        AXUIElementPerformAction(element, action as CFString)
+    }
+
+    public static func describe(_ error: AXError) -> String {
+        let name: String
+        switch error {
+        case .success: name = "success"
+        case .failure: name = "failure"
+        case .illegalArgument: name = "illegalArgument"
+        case .invalidUIElement: name = "invalidUIElement"
+        case .invalidUIElementObserver: name = "invalidUIElementObserver"
+        case .cannotComplete: name = "cannotComplete"
+        case .attributeUnsupported: name = "attributeUnsupported"
+        case .actionUnsupported: name = "actionUnsupported"
+        case .notificationUnsupported: name = "notificationUnsupported"
+        case .notImplemented: name = "notImplemented"
+        case .notificationAlreadyRegistered: name = "notificationAlreadyRegistered"
+        case .notificationNotRegistered: name = "notificationNotRegistered"
+        case .apiDisabled: name = "apiDisabled"
+        case .noValue: name = "noValue"
+        case .parameterizedAttributeUnsupported: name = "parameterizedAttributeUnsupported"
+        case .notEnoughPrecision: name = "notEnoughPrecision"
+        @unknown default: name = "unknown"
+        }
+        return "\(name) (\(error.rawValue))"
     }
 
     @discardableResult
@@ -143,6 +171,38 @@ public struct AXNode: CustomStringConvertible {
             stack.append(contentsOf: n.children)
         }
         return best?.0
+    }
+
+    /// Resolves an actionable element under global Quartz point `p` by walking
+    /// `allWindows` locally (used when `ax.elements` is absent or coordinate
+    /// hit-testing hit a non-actionable wrapper). Prefers smallest elements
+    /// supporting `AXPress` or text input.
+    public func localActionableElement(at p: CGPoint, maxNodes: Int = 4000, excluding: [AXNode] = []) -> AXNode? {
+        var bestPress: (AXNode, CGFloat)?
+        var bestFallback: (AXNode, CGFloat)?
+        var stack = allWindows.filter { $0.frame?.contains(p) ?? false }
+        var seen = 0
+        while let n = stack.popLast(), seen < maxNodes {
+            seen += 1
+            if isSecure || n.isSecure { continue }
+            guard let f = n.frame, f.width > 1, f.height > 1, f.contains(p) else { continue }
+            let role = n.role
+            if role != "AXWindow" && role != "AXApplication" && n.enabled
+                && !excluding.contains(where: { CFEqual($0.element, n.element) })
+            {
+                let area = f.width * f.height
+                let acts = n.actions
+                if n.isText || acts.contains(kAXPressAction) {
+                    if bestPress == nil || area <= bestPress!.1 { bestPress = (n, area) }
+                } else if Self.pressRoles.contains(role) {
+                    if bestFallback == nil || area <= bestFallback!.1 { bestFallback = (n, area) }
+                }
+            }
+            if !Self.textRoles.contains(role) {
+                stack.append(contentsOf: n.children.reversed())
+            }
+        }
+        return bestPress?.0 ?? bestFallback?.0
     }
 
     /// Depth-first search, bounded so a huge tree cannot stall the executor.

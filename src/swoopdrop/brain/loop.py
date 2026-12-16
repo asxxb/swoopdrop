@@ -43,6 +43,7 @@ from ..safety.killswitch import KillSwitch
 from ..tasks import TaskStore
 from ..telemetry import Telemetry
 from ..types import Frame
+from ..elements import ACTIONABLE
 from ..platforms import resolve_platform
 from .prompt import build_context, system_prompt
 
@@ -438,32 +439,56 @@ class Brain:
         name = element_name(el)
         return f"{element_role(el)}{' ' + quote(name[:80]) if name else ''}"
 
+    _CLICK_SNAP_ROLES = ACTIONABLE | {"AXMenuBarItem", "AXSwitch"}
+
     def _snap(self, cmd: Command) -> Command:
-        """`point X Y` on an element of this turn's table becomes `point #N`:
-        the client then flies to the element's exact frame (re-read when it
-        runs) instead of the model's pixel guess. The smallest element under
-        the point wins; with none, the pixel point stays."""
+        """`point X Y` on an element of this turn's table becomes `point #N`,
+        and a single left `click X Y` on an actionable element becomes
+        `press #N`: the client acts via the element's AX handle/exact frame
+        instead of pixel fallback. The smallest matching element wins."""
         table = self.table
-        if table is None or cmd.verb != "point_at":
+        if table is None:
             return cmd
-        x, y = cmd.args["x"], cmd.args["y"]
-        hits = [
-            (el["w"] * el["h"], n, el)
-            for n, el in table.elements.items()
-            if el["x"] <= x < el["x"] + el["w"] and el["y"] <= y < el["y"] + el["h"]
-        ]
-        if not hits:
-            return cmd
-        _, n, el = min(hits, key=lambda h: (h[0], h[1]))
-        label = cmd.args.get("label") or element_name(el)[:MAX_LABEL_CHARS]
-        line = f"point #{n}" + (f" {quote(cmd.args['label'])}" if cmd.args.get("label") else "")
-        return Command(
-            "el_point",
-            {"el": n, "element": el, "table": table.table, "label": label},
-            line,
-            cmd.index,
-            source=cmd.as_written,
-        )
+        if cmd.verb == "point_at":
+            x, y = cmd.args["x"], cmd.args["y"]
+            hits = [
+                (el["w"] * el["h"], n, el)
+                for n, el in table.elements.items()
+                if el["x"] <= x < el["x"] + el["w"] and el["y"] <= y < el["y"] + el["h"]
+            ]
+            if not hits:
+                return cmd
+            _, n, el = min(hits, key=lambda h: (h[0], h[1]))
+            label = cmd.args.get("label") or element_name(el)[:MAX_LABEL_CHARS]
+            line = f"point #{n}" + (f" {quote(cmd.args['label'])}" if cmd.args.get("label") else "")
+            return Command(
+                "el_point",
+                {"el": n, "element": el, "table": table.table, "label": label},
+                line,
+                cmd.index,
+                source=cmd.as_written,
+            )
+        if cmd.verb == "click" and cmd.args.get("button", "left") == "left" and cmd.args.get("count", 1) == 1:
+            x, y = cmd.args["x"], cmd.args["y"]
+            hits = [
+                (el["w"] * el["h"], n, el)
+                for n, el in table.elements.items()
+                if el.get("enabled") is not False
+                and el.get("role") in self._CLICK_SNAP_ROLES
+                and el["x"] <= x < el["x"] + el["w"]
+                and el["y"] <= y < el["y"] + el["h"]
+            ]
+            if not hits:
+                return cmd
+            _, n, el = min(hits, key=lambda h: (h[0], h[1]))
+            return Command(
+                "el_press",
+                {"el": n, "element": el, "table": table.table},
+                f"press #{n}",
+                cmd.index,
+                source=cmd.as_written,
+            )
+        return cmd
 
     async def _dispatch(
         self, cmd: Command, timing: ActionTiming, frame: Frame, assessment: asyncio.Task | None = None

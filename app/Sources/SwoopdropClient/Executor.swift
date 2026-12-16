@@ -21,6 +21,9 @@ public struct ExecOutcome: Sendable {
     /// For the user only (client log, pill), never sent to the brain: may
     /// name other apps, e.g. "Blocked by Slack".
     public var localNote: String?
+    /// Diagnostic line for the client log only (not shown in overlay pill),
+    /// e.g. `AXPress` failure code before coordinate fallback.
+    public var logNote: String?
     /// `point #N`: the element's frame now (global points), for the overlay.
     /// Local only, never sent.
     public var area: CGRect?
@@ -280,10 +283,24 @@ public final class Executor {
         let app = AXNode.application(pid: pid)
 
         // AX first.
+        var fallbackAXError: String?
+        var fallbackLogNote: String?
         switch preferAX ? cmd : .wait(ms: 0) {
         case .click(_, _, let button, let count) where button == .left && count == 1:
-            if let p = cursor, let hit = app.elementOrDeepest(at: p) {
-                if let out = axClick(hit, planned: planned, cursor: p) { return out }
+            if let p = cursor {
+                let hit = app.elementOrDeepest(at: p).map(AXClickNode.init)
+                let res = resolveAXClick(
+                    hit: hit,
+                    localLookup: { tried in
+                        app.localActionableElement(at: p, excluding: tried.compactMap(\.node))
+                            .map(AXClickNode.init)
+                    },
+                    planned: planned,
+                    cursor: p
+                )
+                if let out = res.outcome { return out }
+                fallbackAXError = res.axError
+                fallbackLogNote = res.logDetail
             }
         case .type(let text):
             if let out = axType(text, app: app, planned: planned) { return out }
@@ -301,31 +318,133 @@ public final class Executor {
             return fail("\(error)")
         }
         var observed: [String: String] = ["pid": String(pid)]
+        if let err = fallbackAXError { observed["ax_error"] = err }
         if let f = app.focused { observed.merge(f.summary.mapValues { $0 }, uniquingKeysWith: { a, _ in a }) }
-        return ExecOutcome(ok: true, via: planned.isEmpty ? "noop" : "pid-events", postedAt: t, observed: observed, planned: planned, cursor: cursor)
+        var out = ExecOutcome(ok: true, via: planned.isEmpty ? "noop" : "pid-events", postedAt: t, observed: observed, planned: planned, cursor: cursor)
+        out.logNote = fallbackLogNote
+        return out
+    }
+
+    /// Testable seam for `axClick` / local whole-screen AX resolution.
+    struct AXClickNode {
+        var role: String
+        var isText: Bool
+        var actions: [String]
+        var summary: [String: String]
+        var node: AXNode?
+        var identity: ObjectIdentifier?
+        var focus: () -> Bool
+        var performPress: () -> AXError
+        var focusedEquals: () -> Bool
+        var parent: () -> AXClickNode?
+
+        init(_ node: AXNode) {
+            self.role = node.role
+            self.isText = node.isText
+            self.actions = node.actions
+            self.summary = node.summary
+            self.node = node
+            let pid = node.pid
+            self.focus = { node.set(kAXFocusedAttribute, kCFBooleanTrue) }
+            self.performPress = { node.performAction(kAXPressAction) }
+            self.focusedEquals = {
+                AXNode.application(pid: pid).focused.map { CFEqual($0.element, node.element) } ?? false
+            }
+            self.parent = { node.parent.map(AXClickNode.init) }
+        }
+
+        init(role: String, isText: Bool = false, actions: [String] = [], summary: [String: String] = [:],
+             identity: ObjectIdentifier? = nil, focus: @escaping () -> Bool = { false },
+             performPress: @escaping () -> AXError = { .actionUnsupported },
+             focusedEquals: @escaping () -> Bool = { false },
+             parent: @escaping () -> AXClickNode? = { nil })
+        {
+            self.role = role
+            self.isText = isText
+            self.actions = actions
+            self.summary = summary.isEmpty ? ["role": role] : summary
+            self.node = nil
+            self.identity = identity
+            self.focus = focus
+            self.performPress = performPress
+            self.focusedEquals = focusedEquals
+            self.parent = parent
+        }
+
+        func sameElement(as other: AXClickNode) -> Bool {
+            if let a = node, let b = other.node { return CFEqual(a.element, b.element) }
+            if let a = identity, let b = other.identity { return a == b }
+            return false
+        }
+    }
+
+    struct AXClickResolution {
+        var outcome: ExecOutcome?
+        var axError: String?
+        var logDetail: String?
+    }
+
+    func resolveAXClick(hit: AXClickNode?, localLookup: ([AXClickNode]) -> AXClickNode?,
+                        planned: [OSEvent], cursor: CGPoint) -> AXClickResolution
+    {
+        var tried: [AXClickNode] = []
+        var lastErrorCode: String?
+        var lastLogDetail: String?
+
+        func tryNode(_ n: AXClickNode) -> ExecOutcome? {
+            if n.isText {
+                let t = clock.now()
+                guard n.focus() else {
+                    lastErrorCode = "\(n.role):focusFailed"
+                    lastLogDetail = "AXFocus \(n.role) failed at (\(Int(cursor.x)), \(Int(cursor.y)))"
+                    return nil
+                }
+                if let raw = n.node { lastFocused = raw }
+                var obs = n.summary
+                obs["focused"] = String(n.focusedEquals())
+                return ExecOutcome(ok: true, via: "ax-focus", postedAt: t, observed: obs, planned: planned, cursor: cursor)
+            }
+            let acts = n.actions
+            let isPressable = AXNode.pressRoles.contains(n.role) || (acts.contains(kAXPressAction) && n.role != "AXWindow" && n.role != "AXApplication")
+            guard isPressable else { return nil }
+            tried.append(n)
+            guard acts.contains(kAXPressAction) else {
+                lastErrorCode = lastErrorCode ?? "\(n.role):noAXPress"
+                lastLogDetail = lastLogDetail ?? "\(n.role) lacks AXPress (actions=[\(acts.joined(separator: ","))]) at (\(Int(cursor.x)), \(Int(cursor.y)))"
+                return nil
+            }
+            let t = clock.now()
+            let err = n.performPress()
+            if err == .success {
+                return ExecOutcome(ok: true, via: "ax-press", postedAt: t, observed: n.summary, planned: planned, cursor: cursor)
+            }
+            let desc = AXNode.describe(err)
+            lastErrorCode = "\(n.role):\(desc)"
+            lastLogDetail = "AXPress \(n.role) failed: \(desc) at (\(Int(cursor.x)), \(Int(cursor.y)))"
+            return nil
+        }
+
+        var node = hit
+        for _ in 0..<6 {
+            guard let n = node else { break }
+            if n.role == "AXWindow" || n.role == "AXApplication" { break }
+            if let out = tryNode(n) { return AXClickResolution(outcome: out) }
+            node = n.parent()
+        }
+        if let local = localLookup(tried), !tried.contains(where: { $0.sameElement(as: local) }) {
+            if let out = tryNode(local) { return AXClickResolution(outcome: out) }
+        }
+        if lastErrorCode == nil {
+            let role = hit?.role ?? "none"
+            lastErrorCode = "\(role):no_ax_press"
+            lastLogDetail = "no AXPress element at (\(Int(cursor.x)), \(Int(cursor.y))) (hit=\(role))"
+        }
+        return AXClickResolution(outcome: nil, axError: lastErrorCode, logDetail: lastLogDetail)
     }
 
     /// Press a button-like element, or focus a text element.
     func axClick(_ hit: AXNode, planned: [OSEvent], cursor: CGPoint) -> ExecOutcome? {
-        var node: AXNode? = hit
-        for _ in 0..<4 {
-            guard let n = node else { break }
-            if n.isText {
-                let t = clock.now()
-                guard n.set(kAXFocusedAttribute, kCFBooleanTrue) else { return nil }
-                lastFocused = n
-                var obs = n.summary
-                obs["focused"] = String(AXNode.application(pid: n.pid).focused.map { CFEqual($0.element, n.element) } ?? false)
-                return ExecOutcome(ok: true, via: "ax-focus", postedAt: t, observed: obs, planned: planned, cursor: cursor)
-            }
-            if AXNode.pressRoles.contains(n.role), n.actions.contains(kAXPressAction) {
-                let t = clock.now()
-                guard n.perform(kAXPressAction) else { return nil }
-                return ExecOutcome(ok: true, via: "ax-press", postedAt: t, observed: n.summary, planned: planned, cursor: cursor)
-            }
-            node = n.parent
-        }
-        return nil
+        resolveAXClick(hit: AXClickNode(hit), localLookup: { _ in nil }, planned: planned, cursor: cursor).outcome
     }
 
     /// Testable seam for `axType`: wraps the AX attributes of one focused text field.
@@ -633,8 +752,19 @@ public final class Executor {
         case .pressElement:
             if node.isText {
                 if focus() { return ExecOutcome(ok: true, via: "ax-focus", postedAt: t, observed: node.summary, cursor: center) }
-            } else if node.actions.contains(kAXPressAction), node.perform(kAXPressAction) {
-                return ExecOutcome(ok: true, via: "ax-press", postedAt: t, observed: node.summary, cursor: center)
+            } else if node.actions.contains(kAXPressAction) {
+                let err = node.performAction(kAXPressAction)
+                if err == .success {
+                    return ExecOutcome(ok: true, via: "ax-press", postedAt: t, observed: node.summary, cursor: center)
+                }
+                let prev = preferAX
+                preferAX = false
+                var out = atCenter(.click(x: 0, y: 0, button: .left, count: 1))
+                preferAX = prev
+                let desc = AXNode.describe(err)
+                if out.observed["ax_error"] == nil { out.observed["ax_error"] = "\(node.role):\(desc)" }
+                out.logNote = out.logNote ?? "AXPress #element \(node.role) failed: \(desc)"
+                return out
             }
             return atCenter(.click(x: 0, y: 0, button: .left, count: 1))
         case .focusElement:

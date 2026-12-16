@@ -1079,6 +1079,9 @@ public final class ClientSession {
         // The local note may name another app: log and show it, never send it.
         // While the model may see Swoopdrop the pill can land in a frame, so
         // it then shows the error without the name.
+        if let diag = out.logNote {
+            events.log("cmd \(cmd.cmd_id): \(diag)")
+        }
         if let note = out.localNote {
             events.log("cmd \(cmd.cmd_id): \(note)")
             if let o = overlay { o.model.showError(o.visibleToCapture ? "Blocked by another app" : note) }
