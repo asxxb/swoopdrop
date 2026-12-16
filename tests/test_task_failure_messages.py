@@ -84,3 +84,38 @@ def test_done_is_not_an_error():
 
 def test_message_is_bounded():
     assert len(failure_message(RunResult("error", error="x" * 2000))) == 300
+
+
+def test_background_click_refusal_reaches_the_user(monkeypatch):
+    from swoopdrop.providers.fake import FakeProvider
+    from test_elements import client
+    from test_server import send, until
+
+    planner = FakeProvider(script=['click 50 40\ndone "clicked"\n'])
+    monkeypatch.setattr("swoopdrop.server.session.get_provider", lambda *_: planner)
+    monkeypatch.setattr("swoopdrop.server.dispatch.scripted", lambda *_: False)
+    monkeypatch.setattr("swoopdrop.server.session.scripted", lambda *_: False)
+
+    async def run():
+        async with client(target=None, decider="local") as (ws, _s):
+            await send(ws, "input.text.append", text="click Wi-Fi")
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            await send(
+                ws,
+                "computer.command.results",
+                results=[
+                    dict(
+                        cmd_id=c["cmd_id"],
+                        at=1,
+                        ok=False,
+                        error="this app ignores background clicks; use Drive",
+                        observed={"via": "none"},
+                    )
+                ],
+            )
+            err = await until(ws, "error")
+            assert "this app ignores background clicks; use Drive" in err["message"]
+            upd = await until(ws, "task.updated", state="stopped")
+            assert any("this app ignores background clicks; use Drive" in n for n in upd.get("notes", []))
+
+    asyncio.run(run())

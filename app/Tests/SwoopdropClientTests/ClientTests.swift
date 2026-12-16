@@ -1157,4 +1157,24 @@ import Testing
         #expect(errRes.axError?.contains("cannotComplete (-25204)") == true)
         #expect(errRes.logDetail?.contains("AXPress AXTab failed: cannotComplete (-25204)") == true)
     }
+
+    @Test func backgroundCoordinateClickFailsLoudlyWhenTargetNotFrontmost() {
+        let poster = RecordingPoster()
+        let ex = Executor(mode: .background, poster: poster)
+        ex.preferAX = false
+        ex.pointPID = { _ in 42 }
+        ex.frontmostPID = { 999 }
+        let m = Mapping(shotW: 128, shotH: 96, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 128, heightPt: 96, scale: 1))
+
+        let denied = ex.execute(.click(x: 50, y: 40, button: .left, count: 1), mapping: m)
+        #expect(!denied.ok)
+        #expect(denied.via == "none")
+        #expect(denied.error == "this app ignores background clicks; use Drive")
+        #expect(poster.log.isEmpty)
+
+        // When target app is frontmost, coordinate fallback posts events normally.
+        ex.frontmostPID = { 42 }
+        let ok = ex.execute(.click(x: 50, y: 40, button: .left, count: 1), mapping: m)
+        #expect(ok.ok && ok.via == "pid-events" && !poster.log.isEmpty)
+    }
 }

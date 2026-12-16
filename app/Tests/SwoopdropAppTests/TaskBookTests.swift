@@ -55,3 +55,13 @@ private func step(_ id: String, _ line: String) -> Step {
     let tasks = try JSONDecoder().decode([TaskRecord].self, from: Data(json.utf8))
     #expect(tasks.count == 1 && tasks[0].id == "2" && tasks[0].run == nil && tasks[0].steps.count == 1)
 }
+
+@Test func failedOrUndeliveredClicksNeverReadClicked() {
+    #expect(Step.words(for: "click 10 20", ok: false, via: "none") != "Clicked")
+    #expect(Step.words(for: "click 10 20", ok: false, via: "pid-events") != "Clicked")
+    #expect(Step.words(for: "click 10 20", ok: true, via: "none") != "Clicked")
+    #expect(Step.words(for: "double 10 20", ok: false, via: "none") != "Double-clicked")
+    #expect(Step.words(for: "press #2", ok: false, via: "none") != "Pressed")
+    #expect(Step.words(for: "click 10 20", ok: true, via: "ax-press") == "Clicked")
+    #expect(Step.words(for: "click 10 20", ok: true, via: "dry-run") == "Clicked")
+}

@@ -163,11 +163,16 @@ public final class Executor {
 
     // MARK: - Target resolution
 
+    /// Override for point-under-cursor PID lookup (replaceable in tests).
+    public var pointPID: (CGPoint) -> pid_t? = {
+        Apps.pidAt($0, excluding: [ProcessInfo.processInfo.processIdentifier])
+    }
+
     public func targetPID(at point: CGPoint?) -> pid_t? {
         if let name = targetApp {
             return Apps.find(name)?.processIdentifier
         }
-        if let p = point, let pid = Apps.pidAt(p, excluding: [ownPID]) { return pid }
+        if let p = point, let pid = pointPID(p) { return pid }
         if let last = lastPID { return last }
         if let f = Apps.frontmost?.processIdentifier, f != ownPID { return f }
         return nil
@@ -311,6 +316,25 @@ public final class Executor {
         }
 
         // Fallback: events to the process; the real pointer stays put.
+        switch cmd {
+        case .click, .double:
+            if frontmostPID() != pid {
+                var obs: [String: String] = ["pid": String(pid)]
+                if let err = fallbackAXError { obs["ax_error"] = err }
+                var out = ExecOutcome(
+                    ok: false,
+                    error: "this app ignores background clicks; use Drive",
+                    via: "none",
+                    observed: obs,
+                    planned: planned,
+                    cursor: cursor
+                )
+                out.logNote = fallbackLogNote
+                return out
+            }
+        default:
+            break
+        }
         let t = clock.now()
         do {
             try postAll(planned, to: .process(pid))

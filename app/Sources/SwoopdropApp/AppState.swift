@@ -901,7 +901,9 @@ final class AppState: ObservableObject {
     }
 
     func commandDone(_ c: WireCommand, _ out: ExecOutcome) {
-        var s = Step(id: c.cmd_id, line: c.line, text: Step.words(for: c.line), status: out.ok ? .done : .failed, ok: out.ok, via: out.via)
+        let delivered = out.ok && out.via != "none"
+        var s = Step(id: c.cmd_id, line: c.line, text: Step.words(for: c.line, ok: delivered, via: out.via),
+                     status: out.ok ? .done : .failed, ok: out.ok, via: out.via)
         if let w = confirmStarted.removeValue(forKey: c.cmd_id) { s.waitedMs = Date().timeIntervalSince(w) * 1000 }
         TaskBook.record(s, session: brainSession, in: &tasks)
     }
@@ -920,12 +922,14 @@ final class AppState: ObservableObject {
 
 extension Step {
     /// Plain words for a command line ("click 712 116" -> "Clicked").
-    static func words(for line: String) -> String {
+    /// Failed or undelivered clicks (`!ok` or `via == "none"`) never read "Clicked".
+    static func words(for line: String, ok: Bool = true, via: String = "") -> String {
         guard let c = CommandParser.parse(line)?.command else { return line }
+        let undelivered = !ok || via == "none"
         switch c {
-        case .type(let t): return "Typed \"\(t)\""
-        case .click: return "Clicked"
-        case .double: return "Double-clicked"
+        case .type(let t): return undelivered ? "Type failed" : "Typed \"\(t)\""
+        case .click: return undelivered ? "Click failed" : "Clicked"
+        case .double: return undelivered ? "Double-click failed" : "Double-clicked"
         case .press(let k): return "Pressed \(k.joined(separator: "+"))"
         case .scroll: return "Scrolled"
         case .drag: return "Dragged"
@@ -934,8 +938,8 @@ extension Step {
         case .say(let t): return "Said \"\(t)\""
         case .done(let t): return t.isEmpty ? "Done" : t
         case .inspect: return "Looked closer"
-        case .pressElement: return "Pressed"
-        case .typeElement(_, let t): return "Typed \"\(t)\""
+        case .pressElement: return undelivered ? "Press failed" : "Pressed"
+        case .typeElement(_, let t): return undelivered ? "Type failed" : "Typed \"\(t)\""
         case .focusElement: return "Focused"
         case .open(let name): return "Opened \(name)"
         case .pointAt(_, _, let l), .pointElement(_, let l): return l.isEmpty ? "Pointed" : "Pointed at \"\(l)\""
