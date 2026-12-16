@@ -109,7 +109,7 @@ public struct SessionCreate: Codable, Equatable, Sendable {
     public var capture: String?
     /// false: the user turned confirmations off; the brain never asks.
     public var confirmations: Bool?
-    /// Optional features this client implements: "ax.query", "live", "voice.out",
+    /// Optional features this client implements: "ax.query", "ax.elements",
     /// "draw" (shapes, ink and the answer card), "draw.visible" (drawings are in the frames).
     public var capabilities: [String]?
 
@@ -524,7 +524,7 @@ public enum Swoopdrop {
     /// listen-only tap can tell agent input from user input. Same as the Python core.
     public static let eventTag: Int64 = 0x05C7_D1FE
     public static let defaultBrainURL = "ws://127.0.0.1:8765/v1/session"
-    public static let capabilities = ["ax.query", "ax.elements", "voice.out"]
+    public static let capabilities = ["ax.query", "ax.elements"]
     /// Instant commands that need no model or key (src/swoopdrop/instant.py).
     public static let instantExamples = ["scroll down", "next tab", "zoom in", "open Safari", "again"]
 }

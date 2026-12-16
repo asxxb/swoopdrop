@@ -13,16 +13,14 @@
     "header_struct": ">BdI",
     "header_bytes": 13,
     "header_fields": ["kind:uint8", "ts:float64", "seq:uint32"],
-    "byte_order": "header big endian, PCM16 samples little endian",
     "kinds": {
-      "1": {"name": "screen_frame", "direction": "client-to-brain", "payload": "JPEG"},
-      "3": {"name": "voice_out", "direction": "brain-to-client", "payload": "PCM16 24 kHz mono"}
+      "1": {"name": "screen_frame", "direction": "client-to-brain", "payload": "JPEG"}
     },
     "frame_meta_event": "media.frame.meta"
   },
   "x-modes": ["dry-run", "background", "drive", "guide"],
   "x-default-mode": "dry-run",
-  "x-capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw", "draw.visible"],
+  "x-capabilities": ["ax.query", "ax.elements", "draw", "draw.visible"],
   "x-client-errors": ["stale_target", "no_frame_mapping", "no_target_app", "off_target_window", "off_target_element", "element_disabled", "bad_command", "draw_limit", "draw_secure_field", "draw_paused"],
   "x-observed-via": ["ax-press", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "pid-events", "hid-events", "dry-run", "noop", "overlay"],
   "x-draw": {
@@ -133,7 +131,7 @@
         "confirmations": {"type": "boolean"},
         "platform": {"enum": ["macos"], "description": "The keyboard the planner writes for: cmd on macos. Absent: macos."}
       },
-      "examples": [{"client": "Swoopdrop.app/0.2", "displays": [{"id": 1, "width_pt": 1512, "height_pt": 982, "scale": 2, "origin": [0, 0]}], "modes": ["dry-run"], "mode": "dry-run", "input_backend": "dry-run", "capabilities": ["ax.query", "ax.elements", "live", "voice.out"]}]
+      "examples": [{"client": "Swoopdrop.app/0.2", "displays": [{"id": 1, "width_pt": 1512, "height_pt": 982, "scale": 2, "origin": [0, 0]}], "modes": ["dry-run"], "mode": "dry-run", "input_backend": "dry-run", "capabilities": ["ax.query", "ax.elements"]}]
     },
     "Display": {
       "x-swift": "DisplayInfo", "x-direction": "client-to-brain",
