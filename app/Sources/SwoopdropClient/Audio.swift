@@ -3,6 +3,7 @@ import AudioToolbox
 import AVFoundation
 import Combine
 import Foundation
+import os
 import Speech
 
 /// RMS level in 0...1 (dBFS -50...0 mapped linearly), drives the listening rings.
@@ -133,6 +134,8 @@ public final class SpeechRecognitionPermission: ObservableObject {
         }
     }
 
+    private static let logger = Logger(subsystem: "com.swoopdrop.app", category: "SpeechRecognition")
+
     public static func logStatus(
         context: String,
         status: SFSpeechRecognizerAuthorizationStatus = SFSpeechRecognizer.authorizationStatus(),
@@ -142,7 +145,8 @@ public final class SpeechRecognitionPermission: ObservableObject {
         if let sink {
             sink(line)
         } else {
-            NSLog("%@", line)
+            logger.notice("\(line, privacy: .public)")
+            fputs(line + "\n", stderr)
         }
     }
 
