@@ -2,7 +2,7 @@
 PY := .venv/bin/python
 CLI := $(PY) -m swoopdrop.cli
 
-.PHONY: app app-debug app-stable brain-only open brain doctor demo dmg dmg-check test test-python test-swift clean help
+.PHONY: app app-debug app-stable brain-only open brain doctor demo test test-python test-swift clean help
 
 help:
 	@echo "make app         Python brain + Swoopdrop.app in one go (scripts/install.sh)"
@@ -12,8 +12,6 @@ help:
 	@echo "make doctor      check permissions, keys and models, with fixes in plain words"
 	@echo "make demo        safe dry run in the terminal with the scripted demo model (no key)"
 	@echo "make brain       run the brain on ws://127.0.0.1:8765 (the app starts one by itself)"
-	@echo "make dmg         dist/Swoopdrop.dmg with the brain inside (scripts/build_dmg.sh)"
-	@echo "make dmg-check   mount it and prove the app runs its bundled brain (scripts/check_dmg.sh)"
 	@echo "make test        Python tests and Swift tests"
 	@echo "make test-protocol  validate protocol schema, brain, and Swift client"
 	@echo "make ci          the merge gate: lint, schema, tests with coverage, Swift, security (what CI runs)"
@@ -46,12 +44,6 @@ doctor: $(PY)
 
 demo: $(PY)
 	$(CLI) run --provider fake:demo --decider local --text "show me a dry run"
-
-dmg:
-	scripts/build_dmg.sh
-
-dmg-check:
-	scripts/check_dmg.sh
 
 test: test-python test-swift
 
@@ -141,12 +133,10 @@ ci-secrets: tools
 	$(TOOLS_BIN)/gitleaks detect --source . --no-banner --redact --exit-code 1
 
 # Known vulnerabilities: every exact Python pin (pyproject.toml, all platforms
-# and extras), the DMG's hashed brain lock, the CI tools' lock.
+# and extras) and the CI tools' lock.
 ci-deps: tools
 	$(TPY)/python scripts/ci/gate.py pins --out .scratch/ci/pins.txt
 	$(TPY)/pip-audit --strict --progress-spinner off --no-deps --disable-pip -r .scratch/ci/pins.txt
-	@if [ -f scripts/brain-lock.txt ]; then \
-		$(TPY)/pip-audit --strict --progress-spinner off --require-hashes --disable-pip -r scripts/brain-lock.txt; fi
 	$(TPY)/pip-audit --strict --progress-spinner off --require-hashes --disable-pip -r scripts/ci/requirements-tools.txt
 
 # Workflows: actionlint, zizmor, and our policy (no pull_request_target,
