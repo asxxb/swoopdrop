@@ -492,6 +492,30 @@ def test_unrelated_clock_and_cursor_motion_do_not_bypass_click_stagnation():
     assert result.error == "the click had no effect"
 
 
+def test_click_with_no_screen_change_is_recorded_as_failed():
+    # Live click with no regional screen change records the step as failed.
+    brain, provider, _, _ = _live(["click 100 200\n", 'done "ok"\n'], verify_done=False, early_done_threshold=None)
+    result = asyncio.run(brain.run("click button"))
+    assert result.status == "done"
+    assert brain.confirmed[0] == "click 100 200 (failed: screen did not change)"
+    assert brain.timings[0].extra.get("step_failed") is True
+    assert "click 100 200 failed: screen did not change" in provider.calls[1]["messages"][1].content
+
+    # When the screen changes after the click, it stays ok.
+    brain2, _, _, _ = _live(["click 100 200\n", 'done "ok"\n'], verify_done=False, early_done_threshold=None)
+    _screen_moves_after_each_action(brain2)
+    result2 = asyncio.run(brain2.run("click button"))
+    assert result2.status == "done"
+    assert brain2.confirmed[0] == "click 100 200 (ok)"
+    assert not brain2.timings[0].extra.get("step_failed")
+
+    # Dry-run never expects the screen to change and remains unaffected.
+    dry_brain, _, _, _ = make(["click 100 200\n", 'done "ok"\n'], dry_run=True)
+    dry_res = asyncio.run(dry_brain.run("click button"))
+    assert dry_res.status == "done"
+    assert dry_brain.confirmed[0] == "click 100 200 (ok, simulated)"
+
+
 def test_scrolling_that_changes_nothing_is_stuck():
     brain, provider, backend, _ = _live("scroll 640 400 0 500\n")
     result = asyncio.run(brain.run("find the pricing table"))

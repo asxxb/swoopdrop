@@ -415,3 +415,21 @@ def test_click_snapped_to_press_element_keeps_confirmation_gate(monkeypatch):
             await until(ws, "task.updated", state="stopped")
 
     asyncio.run(run())
+
+
+def test_click_without_screen_change_marks_clock_report_failed(monkeypatch):
+    planner = FakeProvider(script=['click 105 18\ndone "clicked"\n'])
+    monkeypatch.setattr("swoopdrop.server.session.get_provider", lambda *_: planner)
+
+    async def run():
+        async with client(decider="local") as (ws, s):
+            await send(ws, "input.text.append", text="click without effect")
+            c1 = (await until(ws, "computer.commands"))["cmds"][0]
+            await send(ws, "computer.command.results", results=[dict(cmd_id=c1["cmd_id"], at=1, ok=True)])
+            rep = await until(ws, "clock.report", cmd_id=c1["cmd_id"])
+            assert rep.get("ok") is False
+            c2 = (await until(ws, "computer.commands"))["cmds"][0]
+            await send(ws, "computer.command.results", results=[dict(cmd_id=c2["cmd_id"], at=1, ok=True)])
+            await until(ws, "task.updated", state="done")
+
+    asyncio.run(run())

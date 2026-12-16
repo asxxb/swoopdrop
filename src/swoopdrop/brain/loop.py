@@ -60,6 +60,7 @@ class BrainConfig:
     first_frame_timeout_s: float = 5.0
     app_response_timeout_s: float = 1.5
     click_verify_timeout_s: float = 0.7
+    verify_click_effect: bool = True
     dry_run: bool = True
     verify_done: bool = True
     done_threshold: float = 0.5  # step_done below this: keep going, or report unverified
@@ -569,6 +570,17 @@ class Brain:
             status = "ok, simulated"
         if verdict.action == "confirm":
             status += ", would ask user" if self.cfg.dry_run else ""
+        click_failed = False
+        if res.error is None and not self.cfg.dry_run and self.cfg.verify_click_effect and cmd.verb in CLICK_VERBS:
+            changed = await self._wait_click_region_change(cmd, pre_frame, pre_cursor)
+            self._record_click_stagnation(cmd, changed)
+            if not changed:
+                click_failed = True
+                timing.extra["step_failed"] = True
+                status = "failed: screen did not change"
+        elif res.error is None and not self.cfg.dry_run and cmd.verb in MUTATING:
+            self._last_click_sig = None
+            self._click_stagnation = 0
         self.confirmed.append(f"{cmd.as_written} ({status})")
         self._report(cmd, res.events, verdict, timing)
         if cmd.verb == "open" and res.error is None:
@@ -578,12 +590,8 @@ class Brain:
             if cmd.verb in draw.ALL_DRAW_VERBS:
                 self.draw_budget.release(cmd)  # not on screen: its kept slot is free
             self.feedback.append(f"{cmd.as_written} failed: {res.error}")
-        elif not self.cfg.dry_run and cmd.verb in CLICK_VERBS:
-            changed = await self._wait_click_region_change(cmd, pre_frame, pre_cursor)
-            self._record_click_stagnation(cmd, changed)
-        elif not self.cfg.dry_run and cmd.verb in MUTATING:
-            self._last_click_sig = None
-            self._click_stagnation = 0
+        elif click_failed:
+            self.feedback.append(f"{cmd.as_written} failed: screen did not change")
         self._finish_timing(timing)
 
     def _report(self, cmd: Command, events: list[OSEvent], verdict: Verdict, timing: ActionTiming) -> None:

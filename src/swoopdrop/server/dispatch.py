@@ -285,6 +285,9 @@ class SessionBrain(Brain):
 
     async def report(self, timing):
         c = timing.clocks()
+        extra = {}
+        if timing.extra.get("step_failed") or timing.extra.get("error"):
+            extra["ok"] = False
         await self.executor.s.emit(
             "clock.report",
             cmd_id=timing.extra["cmd_id"],
@@ -295,6 +298,7 @@ class SessionBrain(Brain):
             disp=c["dispatch"],
             app=c["app_response"],
             fb=c["feedback"],
+            **extra,
         )
 
     async def report_updates(self):

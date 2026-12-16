@@ -90,6 +90,24 @@ enum TaskBook {
         }
         return nil
     }
+
+    /// Applies clock timings and post-action verification outcome (`ok == false`
+    /// marks the step `.failed` and rewrites its text away from "Clicked").
+    static func applyClock(_ c: ClockReport, session: String?, in tasks: inout [TaskRecord]) -> Bool {
+        guard let (i, j) = stepIndex(cmd: c.cmd_id, session: session, in: tasks) else { return false }
+        tasks[i].steps[j].see = c.obs
+        tasks[i].steps[j].send = c.net
+        tasks[i].steps[j].think = c.inf
+        tasks[i].steps[j].act = c.disp
+        tasks[i].steps[j].app = c.app
+        tasks[i].steps[j].check = c.fb
+        if c.ok == false {
+            tasks[i].steps[j].ok = false
+            tasks[i].steps[j].status = .failed
+            tasks[i].steps[j].text = Step.words(for: tasks[i].steps[j].line, ok: false, via: tasks[i].steps[j].via)
+        }
+        return true
+    }
 }
 
 enum ConnectionStatus: Equatable { case off, connecting, connected, unreachable(String) }
@@ -909,13 +927,7 @@ final class AppState: ObservableObject {
     }
 
     func clock(_ c: ClockReport) {
-        guard let (i, j) = TaskBook.stepIndex(cmd: c.cmd_id, session: brainSession, in: tasks) else { return }
-        tasks[i].steps[j].see = c.obs
-        tasks[i].steps[j].send = c.net
-        tasks[i].steps[j].think = c.inf
-        tasks[i].steps[j].act = c.disp
-        tasks[i].steps[j].app = c.app
-        tasks[i].steps[j].check = c.fb
+        guard TaskBook.applyClock(c, session: brainSession, in: &tasks) else { return }
         HistoryStore.save(tasks)
     }
 }

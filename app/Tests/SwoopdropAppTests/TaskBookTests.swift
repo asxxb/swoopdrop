@@ -65,3 +65,24 @@ private func step(_ id: String, _ line: String) -> Step {
     #expect(Step.words(for: "click 10 20", ok: true, via: "ax-press") == "Clicked")
     #expect(Step.words(for: "click 10 20", ok: true, via: "dry-run") == "Clicked")
 }
+
+@Test func applyClockMarksStepFailedWhenVerificationFails() {
+    var tasks: [TaskRecord] = []
+    TaskBook.update(TaskUpdated(taskID: "1", state: "active", title: "click tab"), session: "s_1", mode: "background", in: &tasks)
+    let initial = Step(
+        id: "c_000000000001",
+        line: "click 125 19",
+        text: Step.words(for: "click 125 19", ok: true, via: "pid-events"),
+        status: .done,
+        ok: true,
+        via: "pid-events"
+    )
+    TaskBook.record(initial, session: "s_1", in: &tasks)
+    #expect(tasks[0].steps[0].status == .done && tasks[0].steps[0].text == "Clicked")
+
+    let applied = TaskBook.applyClock(ClockReport(cmdID: "c_000000000001", app: nil, ok: false), session: "s_1", in: &tasks)
+    #expect(applied)
+    #expect(tasks[0].steps[0].ok == false)
+    #expect(tasks[0].steps[0].status == .failed)
+    #expect(tasks[0].steps[0].text == "Click failed")
+}

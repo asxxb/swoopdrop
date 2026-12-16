@@ -418,7 +418,7 @@
         "cmd_id": {"type": "string"},
         "obs": {"type": ["number", "null"]}, "net": {"type": ["number", "null"]}, "inf": {"type": ["number", "null"]},
         "line": {"type": ["number", "null"]}, "disp": {"type": ["number", "null"]}, "app": {"type": ["number", "null"]},
-        "fb": {"type": ["number", "null"]}
+        "fb": {"type": ["number", "null"]}, "ok": {"type": ["boolean", "null"]}
       },
       "examples": [{"cmd_id": "0001", "obs": 12.5, "net": 1.0, "inf": 300.0, "line": 20.0, "disp": 3.0, "app": null, "fb": null}]
     },

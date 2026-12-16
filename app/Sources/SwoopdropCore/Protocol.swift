@@ -489,6 +489,21 @@ public struct ClockReport: Codable, Equatable, Sendable {
     public var disp: Double?
     public var app: Double?
     public var fb: Double?
+    public var ok: Bool?
+
+    public init(cmdID: String, obs: Double? = nil, net: Double? = nil, inf: Double? = nil, line: Double? = nil,
+                disp: Double? = nil, app: Double? = nil, fb: Double? = nil, ok: Bool? = nil)
+    {
+        self.cmd_id = cmdID
+        self.obs = obs
+        self.net = net
+        self.inf = inf
+        self.line = line
+        self.disp = disp
+        self.app = app
+        self.fb = fb
+        self.ok = ok
+    }
 }
 
 public struct ErrorEvent: Codable, Equatable, Sendable {

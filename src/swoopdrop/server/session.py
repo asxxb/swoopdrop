@@ -585,6 +585,7 @@ class Session:
                 frames_per_turn=cfg.frames_per_turn,
                 first_frame_timeout_s=getattr(cfg, "first_frame_timeout_s", 5.0),
                 app_response_timeout_s=cfg.app_response_timeout_s,
+                verify_click_effect=planning,
                 coordinate_space=cfg.coordinate_space,
                 language=cfg.stt_language,
                 guide=guide,
