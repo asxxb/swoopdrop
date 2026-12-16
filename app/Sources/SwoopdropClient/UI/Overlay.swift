@@ -108,7 +108,8 @@ struct OverlayRootView: View {
         .coordinateSpace(name: "overlay")
         .frame(width: size.width, height: size.height)
         .onPreferenceChange(PillFrameKey.self) { r in
-            model.pillRect = r.isNull ? nil : r.offsetBy(dx: origin.x, dy: origin.y)
+            let hasPill = model.confirm != nil || (model.state != .idle && !model.labelText.isEmpty)
+            model.pillRect = (!hasPill || r.isNull || r.isEmpty) ? nil : r.offsetBy(dx: origin.x, dy: origin.y)
         }
         .accessibilityHidden(model.confirm == nil)
     }
@@ -304,7 +305,7 @@ public final class OverlayController {
             let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.step() }
             RunLoop.main.add(t, forMode: .common)
             timer = t
-        } else if timer == nil, !stepping {
+        } else if !stepping {
             step()
         }
     }

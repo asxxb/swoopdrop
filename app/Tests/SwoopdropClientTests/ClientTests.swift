@@ -1184,4 +1184,115 @@ import Testing
         #expect(ClientSession.captureShowsCursor(for: .dryRun))
         #expect(ClientSession.captureShowsCursor(for: .guide))
     }
+
+    @MainActor @Test(.enabled(if: BrainProcessTests.hasVenv)) func openAICompatibleDoneReturnsCompanionToIdleAndStopsTimer() async throws {
+        // Spin up a local mock OpenAI-compatible server + real swoopdrop.cli serve
+        // returning Turn 1 acting command (move -> Working + flyToTargets), Turn 2 done.
+        let srvScript = """
+        import http.server, json
+        state = {"n": 0}
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+            def do_POST(self):
+                n = int(self.headers.get("content-length", 0))
+                self.rfile.read(n)
+                state["n"] += 1
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                line = "move 200 200\\n" if state["n"] % 2 == 1 else 'done "clicked"\\n'
+                payload = json.dumps({"choices": [{"delta": {"content": line}}]})
+                self.wfile.write(f"data: {payload}\\n\\ndata: [DONE]\\n\\n".encode())
+        s = http.server.HTTPServer(("127.0.0.1", 0), H)
+        print(s.server_address[1], flush=True)
+        s.serve_forever()
+        """
+        let http = Process()
+        http.executableURL = URL(fileURLWithPath: BrainProcessTests.venvPython)
+        http.arguments = ["-u", "-c", srvScript]
+        let pipe = Pipe()
+        http.standardOutput = pipe
+        try http.run()
+        defer { http.terminate(); http.waitUntilExit() }
+
+        var portStr = ""
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline {
+            let chunk = pipe.fileHandleForReading.availableData
+            if !chunk.isEmpty {
+                portStr += String(decoding: chunk, as: UTF8.self)
+                if portStr.contains("\n") { break }
+            }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        let httpPort = try #require(Int(portStr.trimmingCharacters(in: .whitespacesAndNewlines)))
+
+        let brainPort = BrainProcessTests().freePort()
+        let b = BrainProcess()
+        b.install = BrainLaunch.Install(python: BrainProcessTests.venvPython, root: BrainProcessTests.root)
+        b.logURL = BrainProcessTests().scratchLog("repro-done")
+        b.baseEnvironment = [
+            "OPENAI_COMPATIBLE_API_KEY": "test-key",
+            "SWOOPDROP_OPENAI_COMPATIBLE_BASE_URL": "http://127.0.0.1:\(httpPort)/v1",
+        ]
+        #expect(b.start(host: "127.0.0.1", port: brainPort, providerSpec: "openai-compatible:mock-model", keys: [:]) == .started)
+        defer { b.stop() }
+
+        for mode in [InputMode.background, .drive] {
+            let overlay = OverlayController()
+            overlay.model.visible = true
+            overlay.model.followPointer = true
+            overlay.show()
+            defer { overlay.hide() }
+
+            var cfg = SessionConfig()
+            cfg.brainURL = URL(string: "ws://127.0.0.1:\(brainPort)/v1/session")!
+            cfg.mode = mode
+            cfg.driveConsent = (mode == .drive)
+            cfg.captureEnabled = false
+            cfg.blankFrames = true
+            cfg.inputTap = false
+            cfg.flyToTargets = true
+            cfg.speech = nil
+
+            let session = ClientSession(config: cfg, overlay: overlay)
+            var connected = false
+            var doneTask = false
+            var seenLabels: [String] = []
+            session.events.connected = { _ in connected = true }
+            session.events.label = { seenLabels.append($0.label) }
+            session.events.task = { t in if t.state == "done" { doneTask = true } }
+            session.start()
+            defer { session.close() }
+
+            let t0 = Date().addingTimeInterval(5)
+            while !connected && Date() < t0 { try await Task.sleep(nanoseconds: 20_000_000) }
+            #expect(connected)
+
+            session.sendText("click button")
+            let t1 = Date().addingTimeInterval(10)
+            while (!doneTask || !seenLabels.contains("Working") || seenLabels.last != "Listening") && Date() < t1 {
+                try await Task.sleep(nanoseconds: 20_000_000)
+            }
+            // Allow any flight/ripple from move to finish; 60 Hz timer must then stop.
+            let t2 = Date().addingTimeInterval(2.5)
+            while (overlay.isTimerRunning || overlay.model.isAnimating) && Date() < t2 {
+                try await Task.sleep(nanoseconds: 50_000_000)
+            }
+            #expect(doneTask)
+            #expect(seenLabels == ["Listening", "Thinking", "Working", "Listening"])
+            #expect(overlay.model.state == .idle, "mode=\(mode) state=\(overlay.model.state) labelText=\(overlay.model.labelText)")
+            #expect(overlay.model.labelText.isEmpty)
+            #expect(overlay.model.pillRect == nil)
+            #expect(!overlay.model.isAnimating)
+            #expect(!overlay.isTimerRunning)
+
+            // A stale task.updated(done) (from publish_tasks history) must not leave .idle or restart the timer.
+            let staleDone = Envelope(type: EventType.taskUpdated, ts: 99,
+                                     data: try JSONValue.from(TaskUpdated(taskID: "old", state: "done", title: "old", notes: nil, origin: "user")))
+            session.handle(staleDone)
+            #expect(overlay.model.state == .idle)
+            #expect(!overlay.isTimerRunning)
+        }
+    }
 }

@@ -474,3 +474,52 @@ def test_push_to_talk_over_the_cap_says_so_and_sends_nothing(monkeypatch):
 
     asyncio.run(run())
     assert sent == []
+
+
+def test_done_command_does_not_emit_working_and_returns_to_listening(monkeypatch):
+    from swoopdrop.providers.fake import FakeProvider
+
+    monkeypatch.setattr("swoopdrop.server.dispatch.scripted", lambda *_: False)
+    monkeypatch.setattr("swoopdrop.server.session.scripted", lambda *_: False)
+
+    async def run():
+        # 1. Done-only turn: never enters Working and always returns to Listening.
+        monkeypatch.setattr(
+            "swoopdrop.server.session.get_provider",
+            lambda *_: FakeProvider(script=['done "already done"\n']),
+        )
+        async with client("drive", drive_consent=True) as (ws, s):
+            labels = []
+            await send(ws, "input.text.append", text="check status")
+            while True:
+                ev = json.loads(await asyncio.wait_for(ws.recv(), 5))
+                if ev["type"] == "computer.label.updated":
+                    labels.append(ev["data"]["label"])
+                    if labels[-1] == "Listening":
+                        break
+                elif ev["type"] == "computer.commands":
+                    await ack(ws, ev["data"]["cmds"][0])
+            assert "Working" not in labels
+            assert labels == ["Thinking", "Listening"]
+
+        # 2. Acting command then done in drive and background returns to Listening.
+        for mode, extra in (("drive", {"drive_consent": True}), ("background", {})):
+            monkeypatch.setattr(
+                "swoopdrop.server.session.get_provider",
+                lambda *_: FakeProvider(script=['wait 10\ndone "clicked"\n']),
+            )
+            async with client(mode, **extra) as (ws, s):
+                labels = []
+                done_task = False
+                await send(ws, "input.text.append", text="click button")
+                while not (done_task and labels and labels[-1] == "Listening"):
+                    ev = json.loads(await asyncio.wait_for(ws.recv(), 5))
+                    if ev["type"] == "computer.label.updated":
+                        labels.append(ev["data"]["label"])
+                    elif ev["type"] == "task.updated" and ev["data"].get("state") == "done":
+                        done_task = True
+                    elif ev["type"] == "computer.commands":
+                        await ack(ws, ev["data"]["cmds"][0])
+                assert labels == ["Thinking", "Working", "Listening"], (mode, labels)
+
+    asyncio.run(run())

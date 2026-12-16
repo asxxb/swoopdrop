@@ -127,6 +127,7 @@ public final class ClientSession {
     var nextFrameSeq: UInt32 = 0
     var captureDemanded = false
     var taskActive = false
+    var activeTaskID: String?
     var captureStopTimer: Timer?
     var hasScheduledCaptureStop: Bool { captureStopTimer != nil }
     /// Runs dry-run commands. Internal so tests can read what it recorded.
@@ -695,6 +696,7 @@ public final class ClientSession {
         case EventType.labelUpdated:
             if let l = try? env.payload(LabelUpdated.self) {
                 if l.label == "Paused" || l.label == "Listening" {
+                    activeTaskID = nil
                     halt(nack: nil)
                     setTaskActive(false)
                 } else if l.label == "Thinking" || l.label == "Working" || l.label == "Waiting for you" {
@@ -734,9 +736,16 @@ public final class ClientSession {
             if let s = try? env.payload(SayEvent.self) { say(s.text) }
         case EventType.taskUpdated:
             if let t = try? env.payload(TaskUpdated.self) {
-                if t.state == "done", overlay?.model.state != .error { overlay?.model.set(state: .done) }
-                if t.state == "done" || t.state == "stopped" {
-                    setTaskActive(false)
+                if t.state == "active" {
+                    activeTaskID = t.task_id
+                } else if t.state == "done" || t.state == "stopped" {
+                    if t.task_id == activeTaskID {
+                        activeTaskID = nil
+                        if t.state == "done", let model = overlay?.model, model.state != .error, model.state != .idle {
+                            model.set(state: .done)
+                        }
+                        setTaskActive(false)
+                    }
                 }
                 events.task(t)
             }

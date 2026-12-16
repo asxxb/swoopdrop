@@ -188,7 +188,12 @@ public final class BuddyModel: ObservableObject {
             Announcer.shared.announce("Swoopdrop is \(labelText.isEmpty ? "idle" : labelText)")
         }
         errorStart = s == .error ? Self.now : nil
-        if s == .done { burstStart = Self.now }
+        if s == .done {
+            burstStart = Self.now
+        } else if s == .idle {
+            if burstStart != nil { burstStart = nil }
+            if pillRect != nil { pillRect = nil }
+        }
         stateReset = (s == .error || s == .done) ? Self.now + 4 : nil
         if s != .waiting, let c = confirm {
             // Never drop a pending confirmation silently: the brain is blocked
