@@ -15,7 +15,7 @@ struct OnboardingView: View {
     @ObservedObject var state: AppState
     @StateObject var perms = PermissionsModel()
     @StateObject var mic = MicrophonePermission()
-    @StateObject var speech = SpeechRecognitionPermission()
+    @ObservedObject var speech: SpeechRecognitionPermission
     @State var flow: OnboardingFlow
     @State var keyDraft = KeychainDraft()
     @State var apps: [String] = []
@@ -38,6 +38,7 @@ struct OnboardingView: View {
     init(state: AppState, flow: OnboardingFlow = OnboardingFlow(), guide: GuidePhase = .idle,
          previewGrants: [Bool]? = nil, finish: @escaping () -> Void = {}) {
         self.state = state
+        _speech = ObservedObject(wrappedValue: state.speechPermission)
         _flow = State(initialValue: flow)
         _guide = State(initialValue: guide)
         self.previewGrants = previewGrants
@@ -538,7 +539,7 @@ struct OnboardingView: View {
             permissionRow(icon: "waveform", name: "Speech Recognition",
                           why: "Turn your voice into text on this Mac.",
                           note: speechNote,
-                          granted: speechGranted, button: speech.status == .notDetermined ? "Allow" : "Open Settings") {
+                          granted: speechGranted, button: speechButtonTitle) {
                 Task { await speech.resolve { PermissionsModel.open("Privacy_SpeechRecognition") } }
             }
             .disabled(speech.requesting)
@@ -555,11 +556,16 @@ struct OnboardingView: View {
         }
     }
 
+    var speechButtonTitle: String {
+        speech.needsOpenSettings ? "Open Settings" : "Allow"
+    }
+
     var speechNote: String? {
         switch speech.status {
         case .denied: return "Turn on Swoopdrop in Privacy & Security > Speech Recognition."
-        case .restricted: return "Your Mac restricts speech recognition."
-        default: return nil
+        case .restricted: return "Speech recognition is restricted on this Mac. Check Privacy & Security > Speech Recognition."
+        case .notDetermined, .authorized: return nil
+        @unknown default: return nil
         }
     }
 

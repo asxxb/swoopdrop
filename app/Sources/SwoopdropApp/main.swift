@@ -88,6 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         state.runOnboarding = { [weak self] in self?.rerunOnboarding() }
         state.shortcutsChanged = { [weak self] in self?.registerShortcuts() }
         registerShortcuts()
+        state.speechPermission.refreshAndLog(context: "launch", sink: state.speechLogSink)
         if !state.onboarded { show("onboarding") } else { state.connect() }
     }
 

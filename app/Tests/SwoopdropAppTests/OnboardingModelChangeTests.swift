@@ -1,4 +1,5 @@
 import Foundation
+import Speech
 import SwoopdropClient
 import SwoopdropCore
 import Testing
@@ -140,6 +141,10 @@ final class StubSpeechTranscriber: SpeechTranscribing {
     state.voiceLanguage = "en"
     state.readPointer = { CGPoint(x: 245.4, y: 180.6) }
 
+    var logs: [String] = []
+    state.speechLogSink = { logs.append($0) }
+    state.speechPermission = SpeechRecognitionPermission(readStatus: { .authorized }, request: { .authorized })
+
     let fake = StubSpeechTranscriber()
     fake.finalText = "click Wi-Fi"
     state.speechRecognizer = fake
@@ -148,6 +153,7 @@ final class StubSpeechTranscriber: SpeechTranscribing {
     #expect(state.listening)
     #expect(fake.running)
     #expect(fake.startedLanguages == ["en"])
+    #expect(logs.contains { $0.contains("push-to-talk") && $0.contains("authorized") })
 
     fake.onPartial?("click Wi")
     #expect(state.overlay.model.bubble?.text == "click Wi")
@@ -178,4 +184,80 @@ final class StubSpeechTranscriber: SpeechTranscribing {
     #expect(!state.listening)
     #expect(state.overlay.model.state == .error)
     #expect(state.overlay.model.labelText.contains("On-device speech"))
+}
+
+@MainActor
+@Test func firstTalkKeyPressRequestsSpeechAuthorizationOnMainThreadWithAppActive() async {
+    let state = onboardingState()
+    state.status = .off
+    var current = SFSpeechRecognizerAuthorizationStatus.notDetermined
+    var activations = 0
+    var requestCount = 0
+    var requestedOnMainThread = false
+    var logs: [String] = []
+    state.speechLogSink = { logs.append($0) }
+    state.speechPermission = SpeechRecognitionPermission(
+        readStatus: { current },
+        activateApp: { activations += 1 },
+        request: {
+            requestedOnMainThread = Thread.isMainThread
+            requestCount += 1
+            current = .authorized
+            return .authorized
+        }
+    )
+    let fake = StubSpeechTranscriber()
+    state.speechRecognizer = fake
+
+    // First talk-key press while .notDetermined requests permission instead of recording.
+    state.startListening()
+    for _ in 0..<40 where requestCount == 0 {
+        try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+    #expect(requestCount == 1)
+    #expect(activations == 1)
+    #expect(requestedOnMainThread)
+    #expect(!fake.running)
+    #expect(!state.listening)
+    #expect(logs.contains { $0.contains("push-to-talk") && $0.contains("notDetermined") })
+    #expect(logs.contains { $0.contains("push-to-talk-after-request") && $0.contains("authorized") })
+    // No open-Settings guidance shown once granted.
+    #expect(SettingsView.speechButtonTitle(for: .authorized) == nil)
+    #expect(SettingsView.speechSettingsGuidance(for: .authorized) == nil)
+
+    // Next talk-key press runs normally without requesting again.
+    state.startListening()
+    #expect(state.listening)
+    #expect(fake.running)
+    #expect(requestCount == 1)
+    #expect(logs.contains { $0.contains("push-to-talk") && $0.contains("authorized") })
+
+    // Denied and restricted are final: never re-prompt, show open-Settings guidance only for those.
+    for finalStatus in [SFSpeechRecognizerAuthorizationStatus.denied, .restricted] {
+        var finalPrompts = 0
+        let blocked = onboardingState()
+        blocked.status = .off
+        blocked.speechPermission = SpeechRecognitionPermission(
+            readStatus: { finalStatus },
+            activateApp: { Issue.record("Final status must not re-activate for prompt") },
+            request: {
+                finalPrompts += 1
+                return finalStatus
+            }
+        )
+        let spy = StubSpeechTranscriber()
+        blocked.speechRecognizer = spy
+        blocked.startListening()
+        try? await Task.sleep(nanoseconds: 20_000_000)
+        #expect(finalPrompts == 0)
+        #expect(!spy.running)
+        #expect(blocked.overlay.model.state == .error)
+        #expect(blocked.overlay.model.labelText.contains("Open Settings > Speech"))
+        #expect(SettingsView.speechButtonTitle(for: finalStatus) == "Open Settings")
+        #expect(SettingsView.speechSettingsGuidance(for: finalStatus)?.contains("Privacy & Security > Speech Recognition") == true)
+    }
+
+    // .notDetermined shows "Allow" and no open-Settings guidance.
+    #expect(SettingsView.speechButtonTitle(for: .notDetermined) == "Allow")
+    #expect(SettingsView.speechSettingsGuidance(for: .notDetermined) == nil)
 }

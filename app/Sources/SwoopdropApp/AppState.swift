@@ -313,6 +313,8 @@ final class AppState: ObservableObject {
     var forcedMode: InputMode?
     var session: ClientSession?
     lazy var speechRecognizer: SpeechTranscribing = OnDeviceSpeechRecognizer()
+    var speechPermission = SpeechRecognitionPermission()
+    var speechLogSink: ((String) -> Void)?
     var readPointer: () -> CGPoint = { Displays.pointer }
     var confirmStarted: [String: Date] = [:]
     /// The brain session task and command ids belong to (set on connect).
@@ -794,6 +796,37 @@ final class AppState: ObservableObject {
         session?.stopSpeaking()  // the talk shortcut silences Swoopdrop at once
         guard !listening else { return }
         guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
+        let authStatus = speechPermission.refreshAndLog(context: "push-to-talk", sink: speechLogSink)
+        switch authStatus {
+        case .authorized:
+            break
+        case .notDetermined:
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let updated = await self.speechPermission.requestAccessIfNeeded()
+                SpeechRecognitionPermission.logStatus(context: "push-to-talk-after-request", status: updated, sink: self.speechLogSink)
+                switch updated {
+                case .denied:
+                    self.overlay.model.showError(OnDeviceSpeechError.permissionDenied.localizedDescription)
+                case .restricted:
+                    self.overlay.model.showError(OnDeviceSpeechError.restricted.localizedDescription)
+                case .authorized, .notDetermined:
+                    break
+                @unknown default:
+                    break
+                }
+            }
+            return
+        case .denied:
+            overlay.model.showError(OnDeviceSpeechError.permissionDenied.localizedDescription)
+            return
+        case .restricted:
+            overlay.model.showError(OnDeviceSpeechError.restricted.localizedDescription)
+            return
+        @unknown default:
+            overlay.model.showError(OnDeviceSpeechError.unavailable(OnDeviceSpeechRecognizer.languageLabel(for: voiceLanguage)).localizedDescription)
+            return
+        }
         if session == nil || status != .connected { connect() }
         session?.resumeInput()
         speechRecognizer.onLevel = { [weak self] lv in self?.overlay.model.setMicLevel(lv) }
@@ -1075,10 +1108,18 @@ final class PermissionsModel: ObservableObject {
                 return
             }
         case "Privacy_SpeechRecognition":
-            if SFSpeechRecognizer.authorizationStatus() == .notDetermined {
-                SFSpeechRecognizer.requestAuthorization { _ in }
+            let current = SFSpeechRecognizer.authorizationStatus()
+            SpeechRecognitionPermission.logStatus(context: "PermissionsModel.open", status: current)
+            if current == .notDetermined {
+                DispatchQueue.main.async {
+                    NSApp.activate(ignoringOtherApps: true)
+                    SFSpeechRecognizer.requestAuthorization { st in
+                        SpeechRecognitionPermission.logStatus(context: "PermissionsModel.open-callback", status: st)
+                    }
+                }
                 return
             }
+            guard current == .denied || current == .restricted else { return }
         case "Privacy_ScreenCapture":
             if !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
         case "Privacy_Accessibility":

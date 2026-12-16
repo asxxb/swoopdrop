@@ -455,33 +455,61 @@ import Testing
         for answer in [SFSpeechRecognizerAuthorizationStatus.authorized, .denied] {
             var current = SFSpeechRecognizerAuthorizationStatus.notDetermined
             var prompts = 0
-            let speech = SpeechRecognitionPermission(readStatus: { current }, request: {
-                prompts += 1
-                current = answer
-                return answer
-            })
+            var activations = 0
+            var onMainThread = false
+            let speech = SpeechRecognitionPermission(
+                readStatus: { current },
+                activateApp: { activations += 1 },
+                request: {
+                    onMainThread = Thread.isMainThread
+                    prompts += 1
+                    current = answer
+                    return answer
+                }
+            )
             #expect(prompts == 0)
+            #expect(!speech.needsOpenSettings)
             await speech.resolve { Issue.record("Settings opened before the first speech request") }
             #expect(prompts == 1)
+            #expect(activations == 1)
+            #expect(onMainThread)
             #expect(speech.status == answer)
+            #expect(speech.needsOpenSettings == (answer == .denied))
             #expect(!speech.requesting)
         }
     }
 
-    @Test @MainActor func existingSpeechRecognitionDecisionOpensSettingsAndRefreshes() async {
-        for initial in [SFSpeechRecognizerAuthorizationStatus.denied, .restricted, .authorized] {
-            var current = initial
+    @Test @MainActor func deniedAndRestrictedAreFinalAndOpenSettingsOnlyForThose() async {
+        for finalRefusal in [SFSpeechRecognizerAuthorizationStatus.denied, .restricted] {
+            var current = finalRefusal
             var opened = false
-            let speech = SpeechRecognitionPermission(readStatus: { current }, request: {
-                Issue.record("macOS already has a speech recognition decision")
-                return .denied
-            })
+            let speech = SpeechRecognitionPermission(
+                readStatus: { current },
+                activateApp: { Issue.record("No activation needed when opening Settings for final refusal") },
+                request: {
+                    Issue.record("requestAuthorization must never be called for final status \(finalRefusal)")
+                    return .denied
+                }
+            )
+            #expect(speech.needsOpenSettings)
             await speech.resolve { opened = true }
             #expect(opened)
             current = .authorized
             speech.refresh()
             #expect(speech.status == .authorized)
+            #expect(!speech.needsOpenSettings)
         }
+
+        // Authorized is already allowed: neither requests nor opens Settings.
+        let authorized = SpeechRecognitionPermission(
+            readStatus: { .authorized },
+            request: {
+                Issue.record("Already authorized")
+                return .authorized
+            }
+        )
+        #expect(!authorized.needsOpenSettings)
+        await authorized.resolve { Issue.record("No open-Settings guidance when authorized") }
     }
 
     // MARK: Audio with generated buffers

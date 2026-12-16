@@ -1,3 +1,4 @@
+import AppKit
 import AudioToolbox
 import AVFoundation
 import Combine
@@ -79,33 +80,75 @@ public final class MicrophonePermission: ObservableObject {
 }
 
 /// Speech Recognition permission helper (no recognizer or audio stream opened).
-@MainActor
 public final class SpeechRecognitionPermission: ObservableObject {
     @Published public private(set) var status: SFSpeechRecognizerAuthorizationStatus
     @Published public private(set) var requesting = false
     private let readStatus: () -> SFSpeechRecognizerAuthorizationStatus
-    private let request: () async -> SFSpeechRecognizerAuthorizationStatus
+    private let requestOnMain: () async -> SFSpeechRecognizerAuthorizationStatus
+    private let activateApp: @MainActor () -> Void
 
     public convenience init() {
         self.init(
             readStatus: { SFSpeechRecognizer.authorizationStatus() },
+            activateApp: { NSApp.activate(ignoringOtherApps: true) },
             request: {
                 await withCheckedContinuation { cont in
-                    SFSpeechRecognizer.requestAuthorization { st in
-                        cont.resume(returning: st)
+                    @MainActor func startRequest() {
+                        NSApp.activate(ignoringOtherApps: true)
+                        SFSpeechRecognizer.requestAuthorization { st in
+                            DispatchQueue.main.async {
+                                SpeechRecognitionPermission.logStatus(context: "requestAuthorization-callback", status: st)
+                                cont.resume(returning: st)
+                            }
+                        }
+                    }
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            startRequest()
+                        }
                     }
                 }
             }
         )
     }
 
-    init(
+    public init(
         readStatus: @escaping () -> SFSpeechRecognizerAuthorizationStatus,
+        activateApp: @MainActor @escaping () -> Void = {},
         request: @escaping () async -> SFSpeechRecognizerAuthorizationStatus
     ) {
         self.readStatus = readStatus
-        self.request = request
+        self.activateApp = activateApp
+        self.requestOnMain = request
         status = readStatus()
+    }
+
+    public static func statusName(_ status: SFSpeechRecognizerAuthorizationStatus) -> String {
+        switch status {
+        case .notDetermined: return "notDetermined"
+        case .denied: return "denied"
+        case .restricted: return "restricted"
+        case .authorized: return "authorized"
+        @unknown default: return "unknown(\(status.rawValue))"
+        }
+    }
+
+    public static func logStatus(
+        context: String,
+        status: SFSpeechRecognizerAuthorizationStatus = SFSpeechRecognizer.authorizationStatus(),
+        sink: ((String) -> Void)? = nil
+    ) {
+        let line = "Swoopdrop: Speech Recognition status [\(context)]: \(statusName(status)) (\(status.rawValue))"
+        if let sink {
+            sink(line)
+        } else {
+            NSLog("%@", line)
+        }
+    }
+
+    /// True only for final denials where macOS will not re-prompt.
+    public var needsOpenSettings: Bool {
+        status == .denied || status == .restricted
     }
 
     public func refresh() {
@@ -113,17 +156,56 @@ public final class SpeechRecognitionPermission: ObservableObject {
         if current != status { status = current }
     }
 
+    @discardableResult
+    public func refreshAndLog(context: String, sink: ((String) -> Void)? = nil) -> SFSpeechRecognizerAuthorizationStatus {
+        refresh()
+        Self.logStatus(context: context, status: status, sink: sink)
+        return status
+    }
+
+    /// Calls `SFSpeechRecognizer.requestAuthorization` on the main thread with the
+    /// app active whenever `status == .notDetermined`. Treats `.denied` and
+    /// `.restricted` as final (never re-prompts).
+    @MainActor
+    @discardableResult
+    public func requestAccessIfNeeded() async -> SFSpeechRecognizerAuthorizationStatus {
+        refresh()
+        guard status == .notDetermined else { return status }
+        guard !requesting else { return status }
+        requesting = true
+        defer { requesting = false }
+        let answer: SFSpeechRecognizerAuthorizationStatus = await withCheckedContinuation { cont in
+            DispatchQueue.main.async {
+                self.activateApp()
+                Task { @MainActor in
+                    let st = await self.requestOnMain()
+                    cont.resume(returning: st)
+                }
+            }
+        }
+        if answer != status { status = answer }
+        refresh()
+        return status
+    }
+
+    /// UI button action:
+    /// - `.notDetermined`: activate app and request authorization on the main thread.
+    /// - `.denied` or `.restricted`: open System Settings guidance.
+    /// - `.authorized`: already allowed; does nothing.
+    @MainActor
     public func resolve(openSettings: () -> Void) async {
         guard !requesting else { return }
         refresh()
-        guard status == .notDetermined else {
+        switch status {
+        case .notDetermined:
+            _ = await requestAccessIfNeeded()
+        case .denied, .restricted:
             openSettings()
+        case .authorized:
+            return
+        @unknown default:
             return
         }
-        requesting = true
-        defer { requesting = false }
-        _ = await request()
-        refresh()
     }
 }
 
@@ -138,9 +220,9 @@ public enum OnDeviceSpeechError: Error, LocalizedError, Equatable, Sendable {
     public var errorDescription: String? {
         switch self {
         case .permissionDenied:
-            return "Turn on Swoopdrop in Privacy & Security > Speech Recognition."
+            return "Open Settings > Speech Recognition."
         case .restricted:
-            return "Your Mac restricts speech recognition."
+            return "Restricted: Open Settings > Speech."
         case .permissionNotDetermined:
             return "Allow Speech Recognition in Privacy & Security to talk."
         case .unavailable(let lang):

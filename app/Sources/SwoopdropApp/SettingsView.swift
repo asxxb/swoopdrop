@@ -1,3 +1,4 @@
+import Speech
 import SwoopdropClient
 import SwoopdropCore
 import SwiftUI
@@ -23,10 +24,15 @@ struct SettingsView: View {
     @ObservedObject var state: AppState
     @State var pane: Pane? = .general
     @StateObject var mic = MicrophonePermission()
-    @StateObject var speech = SpeechRecognitionPermission()
+    @ObservedObject var speech: SpeechRecognitionPermission
     @StateObject var perms = PermissionsModel()
     @State var settingsWindow: NSWindow?
     @State var privacyVisible = false
+
+    init(state: AppState) {
+        self.state = state
+        _speech = ObservedObject(wrappedValue: state.speechPermission)
+    }
 
     var body: some View {
         NavigationSplitView {
@@ -326,15 +332,12 @@ struct SettingsView: View {
                 }
                 .disabled(mic.requesting)
                 permissionRow("Speech Recognition", speech.status == .authorized,
-                              button: speech.status == .notDetermined ? "Allow" : "Open") {
+                              button: Self.speechButtonTitle(for: speech.status)) {
                     Task { await speech.resolve { PermissionsModel.open("Privacy_SpeechRecognition") } }
                 }
                 .disabled(speech.requesting)
-                if speech.status == .denied {
-                    Text("Speech Recognition is turned off. Turn on Swoopdrop in System Settings > Privacy & Security > Speech Recognition.")
-                        .font(T.callout).foregroundStyle(P.ink2)
-                } else if speech.status == .restricted {
-                    Text("Your Mac restricts speech recognition.")
+                if let guidance = Self.speechSettingsGuidance(for: speech.status) {
+                    Text(guidance)
                         .font(T.callout).foregroundStyle(P.ink2)
                 }
             }
@@ -361,12 +364,36 @@ struct SettingsView: View {
         return apps
     }
 
-    func permissionRow(_ name: String, _ ok: Bool, button: String = "Open", action: @escaping () -> Void) -> some View {
+    func permissionRow(_ name: String, _ ok: Bool, button: String? = "Open", action: @escaping () -> Void) -> some View {
         LabeledContent(name) {
             HStack {
                 Image(systemName: ok ? "checkmark.circle.fill" : "circle").foregroundStyle(ok ? P.landed : P.ink3)
-                Button(button, action: action)
+                if let button {
+                    Button(button, action: action)
+                }
             }
+        }
+    }
+
+    static func speechButtonTitle(for status: SFSpeechRecognizerAuthorizationStatus) -> String? {
+        switch status {
+        case .notDetermined: return "Allow"
+        case .denied, .restricted: return "Open Settings"
+        case .authorized: return nil
+        @unknown default: return nil
+        }
+    }
+
+    static func speechSettingsGuidance(for status: SFSpeechRecognizerAuthorizationStatus) -> String? {
+        switch status {
+        case .denied:
+            return "Speech Recognition was denied. Turn on Swoopdrop in System Settings > Privacy & Security > Speech Recognition."
+        case .restricted:
+            return "Speech Recognition is restricted on this Mac. Check System Settings > Privacy & Security > Speech Recognition."
+        case .notDetermined, .authorized:
+            return nil
+        @unknown default:
+            return nil
         }
     }
 
