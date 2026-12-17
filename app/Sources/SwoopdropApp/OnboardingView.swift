@@ -21,6 +21,7 @@ struct OnboardingView: View {
     @State private var agyCode = ""
     @State private var showAgyHelp = false
     @State private var openProvider: String?
+    @State private var opencodeFound = OpencodeCLI.find() != nil
     @State var apps: [String] = []
     @State var guide: GuidePhase
     @State var guideTask: Task<Void, Never>?
@@ -344,12 +345,15 @@ struct OnboardingView: View {
         Disclosure.endpointRecipient(baseURL: state.baseURL)
     }
 
-    var selectedProviderID: String { state.demoMode ? "demo" : (state.useAgy ? "agy" : "endpoint") }
+    var selectedProviderID: String {
+        state.demoMode ? "demo" : (state.useAgy ? "agy" : (state.useOpencode ? "opencode" : "endpoint"))
+    }
 
     func providerState(_ o: ProviderOption) -> ProviderState {
         switch o.id {
         case "agy": return (state.useAgy && !state.demoMode) ? .inUse : (state.agyStatus == .ready ? .ready : .notSetUp)
-        case "endpoint": return (!state.useAgy && !state.demoMode) ? .inUse : (hasKey ? .ready : .notSetUp)
+        case "opencode": return state.useOpencode ? .inUse : (opencodeFound ? .ready : .notSetUp)
+        case "endpoint": return (!state.useAgy && !state.useOpencode && !state.demoMode) ? .inUse : (hasKey ? .ready : .notSetUp)
         case "demo": return state.demoMode ? .inUse : .notSetUp
         default: return .notSetUp
         }
@@ -358,9 +362,33 @@ struct OnboardingView: View {
     @ViewBuilder func providerContent(_ o: ProviderOption) -> some View {
         switch o.id {
         case "agy": agySetup
+        case "opencode": opencodeSetup
         case "endpoint": endpointSetup
         case "demo": demoSetup
         default: EmptyView()
+        }
+    }
+
+    @ViewBuilder var opencodeSetup: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if opencodeFound {
+                if state.useOpencode {
+                    Text("OpenCode's free model is your planner.").font(.callout).foregroundStyle(OB.ink2)
+                } else {
+                    Button("Use OpenCode") { state.useOpencodeModel() }
+                        .buttonStyle(OBSecondaryButton())
+                        .obControl("Use OpenCode", hint: "Plans with OpenCode's free image-capable model")
+                }
+            } else {
+                Text("OpenCode isn't installed. Install it, then check again:").font(.callout).foregroundStyle(OB.ink2)
+                Text("curl -fsSL https://opencode.ai/v2/install | bash")
+                    .font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+                Button("Check again") { opencodeFound = OpencodeCLI.find() != nil }
+                    .buttonStyle(OBSecondaryButton())
+                    .obControl("Check again", hint: "Checks whether OpenCode is installed now")
+            }
+            Text("Free models have a daily limit and may use your prompts to improve them. Screenshots are sent to OpenCode's servers.")
+                .font(.callout).foregroundStyle(OB.ink2)
         }
     }
 
@@ -387,9 +415,10 @@ struct OnboardingView: View {
             }
             keyRow
             modelRow
-            if state.useAgy || state.demoMode {
+            if state.useAgy || state.useOpencode || state.demoMode {
                 Button("Use this endpoint") {
                     state.deactivateAgy(restartBrain: false)
+                    state.useOpencode = false
                     state.demoMode = false
                     state.applyBrainSettings()
                 }
@@ -406,6 +435,7 @@ struct OnboardingView: View {
             if !state.demoMode {
                 Button("Use the Demo model") {
                     state.useAgy = false
+                    state.useOpencode = false
                     state.useDemoModel()
                     state.applyBrainSettings()
                 }

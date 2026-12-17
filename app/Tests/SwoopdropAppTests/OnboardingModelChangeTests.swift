@@ -422,7 +422,7 @@ final class StubSpeechTranscriber: SpeechTranscribing {
 }
 
 @MainActor
-@Test func useConfiguredModelLeavesAgyAndDemoMode() {
+@Test func useConfiguredModelLeavesCliAndDemoModes() {
     let state = onboardingState()
     var applied = 0
     state.applyBrainSettings = { applied += 1 }
@@ -431,7 +431,20 @@ final class StubSpeechTranscriber: SpeechTranscribing {
 
     state.useConfiguredModel()
     #expect(!state.useAgy)
+    #expect(!state.useOpencode)
     #expect(!state.demoMode)
     #expect(state.agyQuota.isEmpty)
     #expect(applied == 1)
+
+    state.useOpencodeModel()
+    #expect(state.useOpencode)
+    #expect(state.providerSpec == "opencode:default")
+    #expect(applied == 2)
+
+    state.useConfiguredModel()
+    #expect(!state.useOpencode)
+    #expect(!state.useAgy)
+    #expect(!state.demoMode)
+    #expect(state.providerSpec == "openai-compatible:default")
+    #expect(applied == 3)
 }

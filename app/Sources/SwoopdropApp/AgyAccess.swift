@@ -94,9 +94,18 @@ extension AppState {
     /// Switch the planner to the Antigravity CLI.
     func useAgyModel() {
         demoMode = false
+        useOpencode = false
         useAgy = true
         applyBrainSettings()
         startAgyUsageUpdates()
+    }
+
+    /// Switch the planner to OpenCode's free models.
+    func useOpencodeModel() {
+        demoMode = false
+        useAgy = false
+        useOpencode = true
+        applyBrainSettings()
     }
 
     /// Leaves AGY mode, clears usage quota, and stops any active login/usage timer.

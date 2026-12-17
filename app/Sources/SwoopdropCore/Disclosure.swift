@@ -24,12 +24,21 @@ public enum Disclosure {
 
     /// Recipient label used when planning via the Antigravity CLI (`agy`).
     public static let agyRecipient = "Google (Antigravity CLI)"
+    /// Recipient label used when planning via OpenCode's free models.
+    public static let opencodeRecipient = "OpenCode Zen (free models)"
 
     /// Who receives data while Swoopdrop runs: Google when using the
-    /// Antigravity CLI, or the configured endpoint when remote (not in Demo mode).
-    public static func recipients(baseURL: String = BrainLaunch.defaultBaseURL, demo: Bool = false, agy: Bool = false) -> [String] {
+    /// Antigravity CLI, OpenCode Zen when using OpenCode, or the configured
+    /// endpoint when remote (not in Demo mode).
+    public static func recipients(
+        baseURL: String = BrainLaunch.defaultBaseURL,
+        demo: Bool = false,
+        agy: Bool = false,
+        opencode: Bool = false
+    ) -> [String] {
         guard !demo else { return [] }
         if agy { return [agyRecipient] }
+        if opencode { return [opencodeRecipient] }
         guard let host = endpointRecipient(baseURL: baseURL) else { return [] }
         return [host]
     }
@@ -63,8 +72,8 @@ public enum Disclosure {
     public static let memoryLocal = "Memory is on: your recent tasks and stated preferences stay on this Mac in ~/.swoopdrop."
 
     /// The first-run screen for the current setup.
-    public static func firstRun(baseURL: String, demo: Bool = false, agy: Bool = false, memoryOn: Bool = false) -> String {
-        firstRun(recipients: recipients(baseURL: baseURL, demo: demo, agy: agy), memoryOn: memoryOn)
+    public static func firstRun(baseURL: String, demo: Bool = false, agy: Bool = false, opencode: Bool = false, memoryOn: Bool = false) -> String {
+        firstRun(recipients: recipients(baseURL: baseURL, demo: demo, agy: agy, opencode: opencode), memoryOn: memoryOn)
     }
 
     /// What the user agreed to: the set of hosts named in the disclosure

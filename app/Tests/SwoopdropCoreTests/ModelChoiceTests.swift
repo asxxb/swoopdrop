@@ -40,5 +40,7 @@ import Testing
         #expect(ModelChoice.offer(demo: false, baseURL: "http://localhost:8000/v1", keySaved: noKeys) == nil)
         #expect(!ModelChoice.needsRealModel(demo: false, agy: true, baseURL: "https://api.example.com/v1", keySaved: noKeys))
         #expect(ModelChoice.offer(demo: false, agy: true, baseURL: "https://api.example.com/v1", keySaved: noKeys) == nil)
+        #expect(!ModelChoice.needsRealModel(demo: false, opencode: true, baseURL: "https://api.example.com/v1", keySaved: noKeys))
+        #expect(ModelChoice.offer(demo: false, opencode: true, baseURL: "https://api.example.com/v1", keySaved: noKeys) == nil)
     }
 }

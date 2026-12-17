@@ -145,6 +145,7 @@ final class AppState: ObservableObject {
     @Published var model: String { didSet { defaults.set(model, forKey: "model") } }
     @Published var demoMode: Bool { didSet { defaults.set(demoMode, forKey: "demoMode") } }
     @Published var useAgy: Bool { didSet { defaults.set(useAgy, forKey: "useAgy") } }
+    @Published var useOpencode: Bool { didSet { defaults.set(useOpencode, forKey: "useOpencode") } }
     @Published var agyStatus: AgyStatus = .unknown
     @Published var agyQuota: [AgyQuota] = []
     var agyUsageTimer: Timer?
@@ -340,6 +341,7 @@ final class AppState: ObservableObject {
         brainURL = d.string(forKey: "brainURL") ?? Swoopdrop.defaultBrainURL
         demoMode = d.object(forKey: "demoMode") as? Bool ?? (d.string(forKey: "provider") == "Demo")
         useAgy = d.bool(forKey: "useAgy")
+        useOpencode = d.bool(forKey: "useOpencode")
         baseURL = d.string(forKey: "baseURL") ?? BrainLaunch.defaultBaseURL
         model = d.string(forKey: "model") ?? BrainLaunch.fallbackModel
         driveConsent = d.bool(forKey: "driveConsent")
@@ -387,16 +389,16 @@ final class AppState: ObservableObject {
             UserDefaults(suiteName: "com.apple.HIToolbox")?.array(forKey: "AppleEnabledInputSources") as? [[String: Any]])
     }
 
-    var providerSpec: String { BrainLaunch.spec(model: model, demo: demoMode, agy: useAgy) }
+    var providerSpec: String { BrainLaunch.spec(model: model, demo: demoMode, agy: useAgy, opencode: useOpencode) }
 
     /// Voice flags for the brain we start (a brain someone else runs keeps its own).
     var brainArguments: [String] { BrainLaunch.Voice(language: voiceLanguage).serveArguments }
 
     // MARK: - What leaves the Mac
 
-    /// Who receives data: Google when using AGY, or the configured endpoint when remote.
+    /// Who receives data: Google when using AGY, OpenCode Zen when using OpenCode, or the configured endpoint when remote.
     var recipients: [String] {
-        Disclosure.recipients(baseURL: baseURL, demo: demoMode, agy: useAgy)
+        Disclosure.recipients(baseURL: baseURL, demo: demoMode, agy: useAgy, opencode: useOpencode)
     }
 
     var disclosureText: String {
@@ -466,7 +468,7 @@ final class AppState: ObservableObject {
 
     /// Plain-words check before a real run: does a remote endpoint have a key?
     var missingKey: String? {
-        guard ModelChoice.needsRealModel(demo: false, agy: useAgy, baseURL: baseURL, keySaved: keyIsSaved), !demoMode else { return nil }
+        guard ModelChoice.needsRealModel(demo: false, agy: useAgy, opencode: useOpencode, baseURL: baseURL, keySaved: keyIsSaved), !demoMode else { return nil }
         return "\(Disclosure.endpointRecipient(baseURL: baseURL) ?? "This endpoint") needs an API key. Paste it in Settings > Models."
     }
 
@@ -507,7 +509,7 @@ final class AppState: ObservableObject {
         brainNote = brain.running ? nil : "Starting the brain"
         let accounts = keyAccountsForBrain
         let read = brainKeys
-        let agy = useAgy
+        let agy = useAgy || useOpencode
         brain.ensure(brainURL: url.absoluteString, providerSpec: providerSpec, baseURL: (demoMode || agy) ? nil : baseURL,
                      arguments: brainArguments, keys: { agy ? [:] : read(accounts) }) { [weak self] outcome in
             // A newer connect() owns the session now; this completion is stale.
@@ -599,19 +601,22 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// Leave Demo or AGY mode and apply configured endpoint settings.
+    /// Leave Demo, AGY, or OpenCode mode and apply configured endpoint settings.
     func useConfiguredModel() {
-        guard demoMode || useAgy else { return }
-        demoMode = false
+        guard demoMode || useAgy || useOpencode else { return }
+        useOpencode = false
         deactivateAgy(restartBrain: false)
-        if model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model == "demo" {
-            model = availableModels.first ?? BrainLaunch.fallbackModel
+        if demoMode {
+            demoMode = false
+            if model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model == "demo" {
+                model = availableModels.first ?? BrainLaunch.fallbackModel
+            }
         }
         applyBrainSettings()
     }
 
     var modelOffer: ModelChoice.Offer? {
-        ModelChoice.offer(demo: demoMode, agy: useAgy, baseURL: baseURL, keySaved: keyIsSaved)
+        ModelChoice.offer(demo: demoMode, agy: useAgy, opencode: useOpencode, baseURL: baseURL, keySaved: keyIsSaved)
     }
 
     @discardableResult
@@ -737,6 +742,7 @@ final class AppState: ObservableObject {
     /// Onboarding's "Use the Demo model": the scripted model, no key, no network.
     func useDemoModel() {
         deactivateAgy(restartBrain: false)
+        useOpencode = false
         demoMode = true
     }
 

@@ -33,6 +33,10 @@ public enum ProviderCatalog {
         id: "agy", name: "Antigravity CLI", tagline: "Sign in with Google",
         dataRecipient: "Google", symbol: "sparkles", isFree: true)
 
+    public static let opencode = ProviderOption(
+        id: "opencode", name: "OpenCode", tagline: "Free models, no sign-in",
+        dataRecipient: "OpenCode Zen", symbol: "chevron.left.forwardslash.chevron.right", isFree: true)
+
     public static let endpoint = ProviderOption(
         id: "endpoint", name: "Your own endpoint", tagline: "OpenAI-compatible, bring a key",
         dataRecipient: nil, symbol: "link")   // recipient depends on the base URL, filled in by the view
@@ -46,5 +50,5 @@ public enum ProviderCatalog {
         dataRecipient: nil, symbol: "play.fill")
 
     /// Display order: recommended first, demo last.
-    public static let all: [ProviderOption] = [agy, endpoint, nextCLI, demo]
+    public static let all: [ProviderOption] = [agy, opencode, endpoint, nextCLI, demo]
 }

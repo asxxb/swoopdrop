@@ -73,7 +73,7 @@ func spoken(_ step: OnboardingStep, _ state: AppState, openProvider: String? = "
 let expectedLabels: [OnboardingStep: [String]] = [
     .welcome: ["Swoopdrop", "Get started"],
     .model: ["Step 1 of 6: Model", "Pick your model", "Antigravity CLI", "Help with AGY CLI",
-             "Your own endpoint", "Another CLI", "Demo model", "Back", "Skip", "Continue"],
+             "OpenCode", "Your own endpoint", "Another CLI", "Demo model", "Back", "Skip", "Continue"],
     .share: ["Step 2 of 6: What is sent", "What is sent, and to whom", "Swoopdrop sends your screen",
              "Share: Whole screen", "Share: Private mode: one app", "Back", "I understand"],
     .permissions: ["Let Swoopdrop see, hear and act", "Accessibility: ", "Screen Recording: ", "Microphone: ", "Speech Recognition: ", "Back", "Continue"],
@@ -120,7 +120,7 @@ let expectedLabels: [OnboardingStep: [String]] = [
 }
 
 @MainActor
-@Test func shareStepShowsAgyRecipientWhenAgyIsSelected() async {
+@Test func shareStepShowsAgyOrOpencodeRecipientWhenSelected() async {
     let state = onboardingState()
     state.baseURL = "https://aseeb.space/v1"
     state.demoMode = false
@@ -128,8 +128,16 @@ let expectedLabels: [OnboardingStep: [String]] = [
     #expect(state.shownRecipients == [Disclosure.agyRecipient])
     #expect(state.disclosureText.contains(Disclosure.agyRecipient))
     #expect(!state.disclosureText.contains("aseeb.space"))
-    let entries = await spoken(.share, state)
-    #expect(entries.contains { $0.label == state.disclosureText })
+    let agyEntries = await spoken(.share, state)
+    #expect(agyEntries.contains { $0.label == state.disclosureText })
+
+    state.useAgy = false
+    state.useOpencode = true
+    #expect(state.shownRecipients == [Disclosure.opencodeRecipient])
+    #expect(state.disclosureText.contains(Disclosure.opencodeRecipient))
+    #expect(!state.disclosureText.contains("aseeb.space"))
+    let ocEntries = await spoken(.share, state)
+    #expect(ocEntries.contains { $0.label == state.disclosureText })
 }
 
 @Test func infoPlistDeclaresSpeechRecognitionUsageDescription() throws {
