@@ -24,20 +24,21 @@ public enum ModelChoice {
     }
 
     /// True when the active configuration cannot act: Demo mode, or a remote
-    /// endpoint whose API key is not saved in the Keychain.
-    public static func needsRealModel(demo: Bool, baseURL: String, keySaved: (String) -> Bool) -> Bool {
+    /// endpoint whose API key is not saved in the Keychain (AGY uses its own login).
+    public static func needsRealModel(demo: Bool, agy: Bool = false, baseURL: String, keySaved: (String) -> Bool) -> Bool {
         if demo { return true }
+        if agy { return false }
         if Disclosure.endpointRecipient(baseURL: baseURL) != nil { return !keySaved(BrainLaunch.apiKeyAccount) }
         return false
     }
 
     /// The offer when the active model cannot act, nil when ready.
-    public static func offer(demo: Bool, baseURL: String, keySaved: (String) -> Bool) -> Offer? {
-        guard needsRealModel(demo: demo, baseURL: baseURL, keySaved: keySaved) else { return nil }
+    public static func offer(demo: Bool, agy: Bool = false, baseURL: String, keySaved: (String) -> Bool) -> Offer? {
+        guard needsRealModel(demo: demo, agy: agy, baseURL: baseURL, keySaved: keySaved) else { return nil }
         let remoteHost = Disclosure.endpointRecipient(baseURL: baseURL)
         let hasKey = keySaved(BrainLaunch.apiKeyAccount)
         if demo {
-            if remoteHost == nil || hasKey {
+            if agy || remoteHost == nil || hasKey {
                 return Offer(canSwitchToConfigured: true, title: "Use configured model", note: demoNotice)
             }
             return Offer(canSwitchToConfigured: false, title: "Configure model",

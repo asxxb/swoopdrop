@@ -32,6 +32,12 @@ import Testing
 
         // Demo mode sends nothing even when baseURL is remote.
         #expect(Disclosure.recipients(baseURL: "https://api.example.com/v1", demo: true).isEmpty)
+
+        // AGY mode sends to Google (Antigravity CLI) rather than any configured baseURL, unless in Demo mode.
+        #expect(Disclosure.recipients(baseURL: "https://aseeb.space/v1", demo: false, agy: true) == [Disclosure.agyRecipient])
+        #expect(Disclosure.firstRun(baseURL: "https://aseeb.space/v1", demo: false, agy: true).contains(Disclosure.agyRecipient))
+        #expect(!Disclosure.firstRun(baseURL: "https://aseeb.space/v1", demo: false, agy: true).contains("aseeb.space"))
+        #expect(Disclosure.recipients(baseURL: "https://aseeb.space/v1", demo: true, agy: true).isEmpty)
     }
 
     @Test func localVoiceAndMemoryBothShow() {

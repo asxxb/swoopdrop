@@ -394,9 +394,9 @@ final class AppState: ObservableObject {
 
     // MARK: - What leaves the Mac
 
-    /// Who receives data: the configured endpoint when remote.
+    /// Who receives data: Google when using AGY, or the configured endpoint when remote.
     var recipients: [String] {
-        Disclosure.recipients(baseURL: baseURL, demo: demoMode)
+        Disclosure.recipients(baseURL: baseURL, demo: demoMode, agy: useAgy)
     }
 
     var disclosureText: String {
@@ -466,7 +466,7 @@ final class AppState: ObservableObject {
 
     /// Plain-words check before a real run: does a remote endpoint have a key?
     var missingKey: String? {
-        guard !demoMode, ModelChoice.needsRealModel(demo: false, baseURL: baseURL, keySaved: keyIsSaved) else { return nil }
+        guard ModelChoice.needsRealModel(demo: false, agy: useAgy, baseURL: baseURL, keySaved: keyIsSaved), !demoMode else { return nil }
         return "\(Disclosure.endpointRecipient(baseURL: baseURL) ?? "This endpoint") needs an API key. Paste it in Settings > Models."
     }
 
@@ -611,7 +611,7 @@ final class AppState: ObservableObject {
     }
 
     var modelOffer: ModelChoice.Offer? {
-        ModelChoice.offer(demo: demoMode, baseURL: baseURL, keySaved: keyIsSaved)
+        ModelChoice.offer(demo: demoMode, agy: useAgy, baseURL: baseURL, keySaved: keyIsSaved)
     }
 
     @discardableResult

@@ -318,7 +318,6 @@ struct OnboardingView: View {
 
     /// Who receives data for the configured endpoint, from the same rule as disclosure.
     var dataLine: String {
-        if state.useAgy { return "Data goes to Google (Antigravity CLI)" }
         let r = state.recipients
         return r.isEmpty ? "Data stays on this Mac" : "Data goes to \(Disclosure.list(r))"
     }
@@ -342,8 +341,7 @@ struct OnboardingView: View {
     }
 
     var endpointRecipient: String? {
-        let r = state.recipients
-        return r.isEmpty ? nil : Disclosure.list(r)
+        Disclosure.endpointRecipient(baseURL: state.baseURL)
     }
 
     var selectedProviderID: String { state.demoMode ? "demo" : (state.useAgy ? "agy" : "endpoint") }

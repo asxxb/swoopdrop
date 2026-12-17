@@ -119,6 +119,19 @@ let expectedLabels: [OnboardingStep: [String]] = [
     #expect(entries.contains { $0.label == state.disclosureText })
 }
 
+@MainActor
+@Test func shareStepShowsAgyRecipientWhenAgyIsSelected() async {
+    let state = onboardingState()
+    state.baseURL = "https://aseeb.space/v1"
+    state.demoMode = false
+    state.useAgy = true
+    #expect(state.shownRecipients == [Disclosure.agyRecipient])
+    #expect(state.disclosureText.contains(Disclosure.agyRecipient))
+    #expect(!state.disclosureText.contains("aseeb.space"))
+    let entries = await spoken(.share, state)
+    #expect(entries.contains { $0.label == state.disclosureText })
+}
+
 @Test func infoPlistDeclaresSpeechRecognitionUsageDescription() throws {
     var dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
     for _ in 0..<6 {
