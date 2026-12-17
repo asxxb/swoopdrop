@@ -303,14 +303,20 @@ struct PopoverView: View {
                 Text("Nothing yet. Ask for something above.").font(T.callout).foregroundStyle(P.ink2).frame(height: 26)
             }
             ForEach(state.recent) { t in
-                HStack(spacing: 8) {
-                    StepGlyph(status: t.landed ? .done : .failed)
-                    Text(t.title).font(T.body).foregroundStyle(P.ink).lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    Text(formatDuration(t.duration)).font(T.mono.monospacedDigit()).foregroundStyle(P.ink3)
-                    Text(ago(t.started)).font(T.caption).foregroundStyle(P.ink3).frame(width: 34, alignment: .trailing)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        StepGlyph(status: t.landed ? .done : .failed)
+                        Text(t.title).font(T.body).foregroundStyle(P.ink).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Text(formatDuration(t.duration)).font(T.mono.monospacedDigit()).foregroundStyle(P.ink3)
+                        Text(ago(t.started)).font(T.caption).foregroundStyle(P.ink3).frame(width: 34, alignment: .trailing)
+                    }
+                    .frame(height: 26)
+                    if let why = failureReason(t) {
+                        Text(why).font(T.caption).foregroundStyle(P.cutaway)
+                            .lineLimit(2).padding(.leading, 26)
+                    }
                 }
-                .frame(height: 26)
                 .accessibilityElement(children: .combine)
             }
         }
@@ -334,5 +340,24 @@ struct PopoverView: View {
         let f = DateFormatter()
         f.dateFormat = "EEE"
         return f.string(from: d)
+    }
+
+    /// A plain-words reason for a task that did not finish, or nil when it landed.
+    func failureReason(_ t: TaskRecord) -> String? {
+        guard !t.landed else { return nil }
+        let note = t.notes.last ?? ""
+        func quoted() -> String? {
+            guard let a = note.firstIndex(of: "\""), let b = note[note.index(after: a)...].firstIndex(of: "\"") else { return nil }
+            return String(note[note.index(after: a)..<b])
+        }
+        if note.contains("open_not_found") {
+            return quoted().map { "Couldn't find an app or folder called “\($0)”." } ?? "Couldn't find that app or folder."
+        }
+        if note.contains("stale_target") { return "The screen changed before I could click. Try again." }
+        if note.contains("open_timeout") { return "The app took too long to open." }
+        if note.contains("open_failed") { return "macOS couldn't open that." }
+        if note.contains("rejected") { return "I didn't understand that step." }
+        if !note.isEmpty { return note }
+        return t.state == "active" ? nil : "Stopped before finishing."
     }
 }

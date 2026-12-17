@@ -893,6 +893,7 @@ final class AppState: ObservableObject {
                 self.overlay.model.showError("No speech heard")
                 return
             }
+            self.overlay.model.showError("Heard: “\(clean)”")
             if let session = self.session, self.status == .connected, self.disclosureAccepted {
                 session.sendSpokenText(clean, pointer: pointer)
             } else {

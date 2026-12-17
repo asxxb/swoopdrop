@@ -607,6 +607,15 @@ public final class Executor {
             var dir: ObjCBool = false
             return fm.fileExists(atPath: p, isDirectory: &dir) && dir.boolValue && !NSWorkspace.shared.isFilePackage(atPath: p)
         }
+        // Common spoken names for built-in apps whose real name differs.
+        let aliases: [String: String] = [
+            "settings": "/System/Applications/System Settings.app",
+            "system settings": "/System/Applications/System Settings.app",
+            "system preferences": "/System/Applications/System Settings.app",
+            "preferences": "/System/Applications/System Settings.app",
+        ]
+        let key = name.trimmingCharacters(in: .whitespaces).lowercased()
+        if let path = aliases[key], fm.fileExists(atPath: path) { return .app(path: path) }
         if let t = OpenTarget.resolve(name, home: fm.homeDirectoryForCurrentUser.path, isFolder: isFolder,
                                       list: { (try? fm.contentsOfDirectory(atPath: $0)) ?? [] }) {
             return t

@@ -61,20 +61,26 @@ private func lines(_ widths: [CGFloat]) -> some View {
 
 struct WelcomeArt: View {
     let reduceMotion: Bool
-    @State private var settled = false
+    @State private var landed = false
+    @State private var ringsIn = false
     var body: some View {
         ZStack {
             ForEach(0..<3) { i in
                 Circle().stroke(Color.white.opacity(0.35 - Double(i) * 0.1), lineWidth: 1.5)
                     .frame(width: 150 + CGFloat(i) * 70, height: 150 + CGFloat(i) * 70)
+                    .scaleEffect(ringsIn || reduceMotion ? 1 : 0.6)
+                    .opacity(ringsIn || reduceMotion ? 1 : 0)
+                    .animation(.easeOut(duration: 0.55).delay(Double(i) * 0.12), value: ringsIn)
             }
             BuddyView(state: .idle).scaleEffect(3.4)
-                .offset(y: settled || reduceMotion ? 0 : 10)
+                .offset(x: landed || reduceMotion ? 0 : -320, y: landed || reduceMotion ? 0 : -280)
+                .opacity(landed || reduceMotion ? 1 : 0)
         }
         .offset(y: -150)
         .onAppear {
-            guard !reduceMotion else { settled = true; return }
-            withAnimation(.spring(response: 0.7, dampingFraction: 0.78)) { settled = true }
+            guard !reduceMotion else { landed = true; ringsIn = true; return }
+            withAnimation(.spring(response: 0.9, dampingFraction: 0.72)) { landed = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { ringsIn = true }
         }
     }
 }
