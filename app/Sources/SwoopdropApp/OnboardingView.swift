@@ -389,7 +389,7 @@ struct OnboardingView: View {
             modelRow
             if state.useAgy || state.demoMode {
                 Button("Use this endpoint") {
-                    state.useAgy = false
+                    state.deactivateAgy(restartBrain: false)
                     state.demoMode = false
                     state.applyBrainSettings()
                 }
@@ -427,9 +427,14 @@ struct OnboardingView: View {
             case .installing:
                 agyBusy("Installing AGY CLI… about a minute", bar: true)
             case .needsLogin:
-                Button("Sign in with Google") { state.beginAgyLogin() }
-                    .buttonStyle(OBSecondaryButton())
-                    .obControl("Sign in with Google", hint: "Opens Google sign-in in your browser")
+                HStack(spacing: 10) {
+                    Button("Sign in with Google") { state.beginAgyLogin() }
+                        .buttonStyle(OBSecondaryButton())
+                        .obControl("Sign in with Google", hint: "Opens Google sign-in in your browser")
+                    Button("Delete AGY CLI", role: .destructive) { state.deleteAgy() }
+                        .buttonStyle(OBTextButton())
+                        .obControl("Delete AGY CLI", hint: "Removes the installed agy binary from this Mac")
+                }
             case .signingIn:
                 agyBusy("Opening Google sign-in…")
             case .awaitingCode:
@@ -443,18 +448,37 @@ struct OnboardingView: View {
                 }
             case .verifying:
                 agyBusy("Verifying…")
+            case .loggingOut:
+                agyBusy("Signing out…")
+            case .deleting:
+                agyBusy("Deleting AGY CLI…")
             case .ready:
-                if state.useAgy {
-                    Text("Antigravity is your planner.").font(.callout).foregroundStyle(OB.ink2)
-                } else {
-                    Button("Use AGY CLI") { state.useAgyModel() }
-                        .buttonStyle(OBSecondaryButton())
-                        .obControl("Use AGY CLI", hint: "Plans with the Antigravity CLI")
+                HStack(spacing: 10) {
+                    if state.useAgy {
+                        Text("Antigravity is your planner.").font(.callout).foregroundStyle(OB.ink2)
+                    } else {
+                        Button("Use AGY CLI") { state.useAgyModel() }
+                            .buttonStyle(OBSecondaryButton())
+                            .obControl("Use AGY CLI", hint: "Plans with the Antigravity CLI")
+                    }
+                    Spacer(minLength: 0)
+                    Button("Log out") { state.logoutAgy() }
+                        .buttonStyle(OBTextButton())
+                        .obControl("Log out", hint: "Signs out of AGY CLI and clears saved credentials")
+                    Button("Delete AGY CLI", role: .destructive) { state.deleteAgy() }
+                        .buttonStyle(OBTextButton())
+                        .obControl("Delete AGY CLI", hint: "Signs out and removes the installed agy binary from this Mac")
                 }
             case .failed(let message):
                 HStack(spacing: 10) {
                     Text(message).font(.callout).foregroundStyle(OB.ink)
                     Button("Retry") { state.refreshAgy() }.buttonStyle(OBTextButton(accent: true))
+                        .obControl("Retry AGY CLI", hint: "Checks AGY CLI installation and sign-in again")
+                    if AgyCLI.find() != nil {
+                        Button("Delete AGY CLI", role: .destructive) { state.deleteAgy() }
+                            .buttonStyle(OBTextButton())
+                            .obControl("Delete AGY CLI", hint: "Signs out and removes the installed agy binary from this Mac")
+                    }
                 }
             }
             HStack(spacing: 8) {

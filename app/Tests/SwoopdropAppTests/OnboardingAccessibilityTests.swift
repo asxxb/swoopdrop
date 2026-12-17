@@ -174,4 +174,21 @@ let expectedLabels: [OnboardingStep: [String]] = [
             if e.control { #expect(!(e.hint ?? "").isEmpty, "\(provider): \"\(e.label)\" has no hint") }
         }
     }
+
+    // AGY ready and signed-out states expose Log out and Delete AGY CLI with labels and hints.
+    for (status, wantControls) in [
+        (AgyStatus.ready, ["Use AGY CLI", "Log out", "Delete AGY CLI"]),
+        (AgyStatus.needsLogin, ["Sign in with Google", "Delete AGY CLI"]),
+    ] {
+        state.agyStatus = status
+        let entries = await spoken(.model, state, openProvider: "agy")
+        let labels = entries.map(\.label)
+        for want in wantControls {
+            #expect(labels.contains { $0.contains(want) }, "\(status): nothing labelled \"\(want)\"")
+        }
+        for e in entries {
+            #expect(!e.label.isEmpty, "\(status): an element with no label")
+            if e.control { #expect(!(e.hint ?? "").isEmpty, "\(status): \"\(e.label)\" has no hint") }
+        }
+    }
 }

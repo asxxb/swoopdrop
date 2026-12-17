@@ -342,3 +342,96 @@ final class StubSpeechTranscriber: SpeechTranscribing {
     #expect(!state.overlay.shouldShowPanels)
     #expect(!state.overlay.hasVisiblePanels)
 }
+
+@MainActor
+@Test func logoutAgyClearsActiveStateRunsLogoutAndMovesToNeedsLogin() async {
+    let state = onboardingState()
+    var applied = 0
+    state.applyBrainSettings = { applied += 1 }
+    state.useAgy = true
+    state.agyQuota = [AgyQuota(name: "Gemini", remainingPercent: 80, resetsAt: nil)]
+    state.agyStatus = .ready
+
+    var ranArgs: [String] = []
+    state.logoutAgy(find: { "/tmp/fake-agy" }) { path, args, _, done in
+        #expect(path == "/tmp/fake-agy")
+        ranArgs = args
+        done(0)
+    }
+
+    #expect(!state.useAgy)
+    #expect(state.agyQuota.isEmpty)
+    #expect(applied == 1)
+    #expect(ranArgs == ["logout"])
+
+    for _ in 0..<40 where state.agyStatus == .loggingOut {
+        try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+    #expect(state.agyStatus == .needsLogin)
+}
+
+@MainActor
+@Test func deleteAgyLogsOutRemovesBinaryAndResetsToNotInstalled() async {
+    let state = onboardingState()
+    var applied = 0
+    state.applyBrainSettings = { applied += 1 }
+    state.useAgy = true
+    state.agyQuota = [AgyQuota(name: "Gemini", remainingPercent: 50, resetsAt: nil)]
+    state.agyStatus = .ready
+
+    var installed = true
+    var loggedOut = false
+    state.deleteAgy(
+        find: { installed ? "/tmp/fake-agy" : nil },
+        run: { _, args, _, done in
+            loggedOut = (args == ["logout"])
+            done(0)
+        },
+        remove: {
+            installed = false
+            return []
+        }
+    )
+
+    #expect(!state.useAgy)
+    #expect(state.agyQuota.isEmpty)
+    #expect(applied == 1)
+
+    for _ in 0..<40 where state.agyStatus == .deleting {
+        try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+    #expect(loggedOut)
+    #expect(!installed)
+    #expect(state.agyStatus == .notInstalled)
+}
+
+@MainActor
+@Test func deleteAgyReportsErrorWhenRemovalFails() async {
+    let state = onboardingState()
+    state.agyStatus = .needsLogin
+    state.deleteAgy(
+        find: { "/opt/homebrew/bin/agy" },
+        run: { _, _, _, done in done(0) },
+        remove: { [("/opt/homebrew/bin/agy", "Permission denied")] }
+    )
+
+    for _ in 0..<40 where state.agyStatus == .deleting {
+        try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+    #expect(state.agyStatus == .failed("Could not remove /opt/homebrew/bin/agy: Permission denied"))
+}
+
+@MainActor
+@Test func useConfiguredModelLeavesAgyAndDemoMode() {
+    let state = onboardingState()
+    var applied = 0
+    state.applyBrainSettings = { applied += 1 }
+    state.useAgy = true
+    state.agyQuota = [AgyQuota(name: "Gemini", remainingPercent: 60, resetsAt: nil)]
+
+    state.useConfiguredModel()
+    #expect(!state.useAgy)
+    #expect(!state.demoMode)
+    #expect(state.agyQuota.isEmpty)
+    #expect(applied == 1)
+}

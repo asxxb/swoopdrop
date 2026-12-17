@@ -4,7 +4,7 @@ import SwoopdropCore
 
 enum AgyStatus: Equatable {
     case unknown, checking, notInstalled, installing, needsLogin, ready
-    case signingIn, awaitingCode, verifying
+    case signingIn, awaitingCode, verifying, loggingOut, deleting
     case failed(String)
 }
 
@@ -32,7 +32,7 @@ extension AppState {
     func refreshAgy() {
         guard let agy = AgyCLI.find() else {
             agyStatus = .notInstalled
-            if useAgy { useAgy = false; applyBrainSettings() }
+            deactivateAgy(restartBrain: true)
             return
         }
         agyStatus = .checking
@@ -97,6 +97,77 @@ extension AppState {
         useAgy = true
         applyBrainSettings()
         startAgyUsageUpdates()
+    }
+
+    /// Leaves AGY mode, clears usage quota, and stops any active login/usage timer.
+    func deactivateAgy(restartBrain: Bool = true) {
+        agyLogin?.cancel()
+        agyLogin = nil
+        agyLoginURL = nil
+        agyUsageTimer?.invalidate()
+        agyUsageTimer = nil
+        if !agyQuota.isEmpty { agyQuota = [] }
+        if useAgy {
+            useAgy = false
+            if restartBrain { applyBrainSettings() }
+        }
+    }
+
+    /// Signs out of the Antigravity CLI (`agy logout`) and clears saved credentials.
+    func logoutAgy(
+        find: @escaping () -> String? = { AgyCLI.find() },
+        run: ((String, [String], TimeInterval, @escaping (Int32?) -> Void) -> Void)? = nil
+    ) {
+        deactivateAgy(restartBrain: true)
+        guard let agy = find() else {
+            agyStatus = .notInstalled
+            return
+        }
+        agyStatus = .loggingOut
+        let runner = run ?? { [weak self] path, args, timeout, done in
+            self?.runTool(path, args, timeout: timeout, done: done)
+        }
+        runner(agy, ["logout"], 15) { [weak self] code in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.agyStatus = (code == 0) ? .needsLogin : .failed("Could not log out of AGY CLI.")
+            }
+        }
+    }
+
+    /// Signs out of the Antigravity CLI and deletes installed `agy` binaries.
+    func deleteAgy(
+        find: @escaping () -> String? = { AgyCLI.find() },
+        run: ((String, [String], TimeInterval, @escaping (Int32?) -> Void) -> Void)? = nil,
+        remove: @escaping () -> [(path: String, error: String)] = { AgyCLI.removeInstalledBinaries() }
+    ) {
+        deactivateAgy(restartBrain: true)
+        agyStatus = .deleting
+        let removeAll = { [weak self] in
+            DispatchQueue.global().async {
+                let failures = remove()
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    if let first = failures.first {
+                        self.agyStatus = .failed("Could not remove \(first.path): \(first.error)")
+                    } else if find() != nil {
+                        self.agyStatus = .failed("AGY CLI is still present on disk. Remove it in Terminal.")
+                    } else {
+                        self.agyStatus = .notInstalled
+                    }
+                }
+            }
+        }
+        guard let agy = find() else {
+            removeAll()
+            return
+        }
+        let runner = run ?? { [weak self] path, args, timeout, done in
+            self?.runTool(path, args, timeout: timeout, done: done)
+        }
+        runner(agy, ["logout"], 10) { _ in
+            removeAll()
+        }
     }
 
     /// Checks usage now and every 5 minutes while AGY is in use; safe to call repeatedly.

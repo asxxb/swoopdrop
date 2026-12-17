@@ -196,6 +196,7 @@ struct SettingsView: View {
     }
 
     @State var keyDraft = KeychainDraft()
+    @State private var agyCode = ""
 
     private var modelChoices: [String] {
         var list = state.availableModels
@@ -208,6 +209,7 @@ struct SettingsView: View {
     var models: some View {
         Form {
             brainSection
+            agySection
             Section(header: FormHeader("Model endpoint")) {
                 LabeledContent("Base URL") {
                     TextField(BrainLaunch.defaultBaseURL, text: $state.baseURL)
@@ -285,7 +287,86 @@ struct SettingsView: View {
                     .font(T.callout).foregroundStyle(P.ink2)
             }
         }
-        .onAppear { state.fetchModels() }
+        .onAppear {
+            state.fetchModels()
+            if state.agyStatus == .unknown { state.refreshAgy() }
+        }
+    }
+
+    private var agyStatusIsError: Bool {
+        if case .failed = state.agyStatus { return true }
+        return false
+    }
+
+    private var agyStatusText: String {
+        switch state.agyStatus {
+        case .unknown, .checking: return "Checking…"
+        case .notInstalled: return "Not installed"
+        case .installing: return "Installing…"
+        case .needsLogin: return "Signed out (login required)"
+        case .signingIn: return "Opening Google sign-in…"
+        case .awaitingCode: return "Waiting for sign-in code"
+        case .verifying: return "Verifying…"
+        case .loggingOut: return "Signing out…"
+        case .deleting: return "Deleting…"
+        case .ready: return state.useAgy ? "In use" : "Signed in"
+        case .failed(let msg): return msg
+        }
+    }
+
+    var agySection: some View {
+        Section(header: FormHeader("Antigravity CLI")) {
+            LabeledContent("Status") {
+                HStack(spacing: 6) {
+                    if state.agyStatus == .ready && state.useAgy {
+                        Circle().fill(P.landed).frame(width: 6, height: 6)
+                    }
+                    Text(agyStatusText)
+                        .font(T.callout)
+                        .foregroundStyle(agyStatusIsError ? P.cutaway : P.ink2)
+                }
+            }
+            if state.agyStatus == .awaitingCode {
+                LabeledContent("Sign-in code") {
+                    HStack(spacing: 6) {
+                        SecureField("Paste code from browser (60 s)", text: $agyCode)
+                            .textFieldStyle(.roundedBorder).frame(width: 190)
+                            .onSubmit { state.submitAgyCode(agyCode); agyCode = "" }
+                        Button("Continue") { state.submitAgyCode(agyCode); agyCode = "" }
+                            .disabled(agyCode.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                }
+            }
+            LabeledContent("Actions") {
+                HStack(spacing: 8) {
+                    switch state.agyStatus {
+                    case .unknown, .checking, .installing, .signingIn, .verifying, .loggingOut, .deleting:
+                        ProgressView().controlSize(.small)
+                        Button("Refresh") { state.refreshAgy() }.disabled(true)
+                    case .notInstalled:
+                        Button("Install AGY CLI") { state.installAgy() }
+                    case .needsLogin, .awaitingCode:
+                        Button("Sign in with Google") { state.beginAgyLogin() }
+                        Button("Delete AGY CLI", role: .destructive) { state.deleteAgy() }
+                    case .ready:
+                        if state.useAgy {
+                            Button("Use endpoint instead") { state.useConfiguredModel() }
+                        } else {
+                            Button("Use AGY CLI") { state.useAgyModel() }
+                        }
+                        Button("Log out") { state.logoutAgy() }
+                        Button("Delete AGY CLI", role: .destructive) { state.deleteAgy() }
+                    case .failed:
+                        Button("Retry") { state.refreshAgy() }
+                        if AgyCLI.find() != nil {
+                            Button("Delete AGY CLI", role: .destructive) { state.deleteAgy() }
+                        }
+                    }
+                }
+            }
+            Text("Free Google sign-in via the agy command. Screenshots go to Google when AGY CLI is in use.")
+                .font(T.callout).foregroundStyle(P.ink2)
+        }
     }
 
     var safety: some View { Form { safetySection } }

@@ -599,15 +599,15 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// Leave Demo mode and apply configured endpoint settings.
+    /// Leave Demo or AGY mode and apply configured endpoint settings.
     func useConfiguredModel() {
-        if demoMode {
-            demoMode = false
-            if model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model == "demo" {
-                model = availableModels.first ?? BrainLaunch.fallbackModel
-            }
-            applyBrainSettings()
+        guard demoMode || useAgy else { return }
+        demoMode = false
+        deactivateAgy(restartBrain: false)
+        if model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model == "demo" {
+            model = availableModels.first ?? BrainLaunch.fallbackModel
         }
+        applyBrainSettings()
     }
 
     var modelOffer: ModelChoice.Offer? {
@@ -736,6 +736,7 @@ final class AppState: ObservableObject {
 
     /// Onboarding's "Use the Demo model": the scripted model, no key, no network.
     func useDemoModel() {
+        deactivateAgy(restartBrain: false)
         demoMode = true
     }
 

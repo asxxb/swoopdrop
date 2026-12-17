@@ -19,4 +19,30 @@ public enum AgyCLI {
     ) -> String? {
         candidates(home: home).first(where: isExecutable)
     }
+
+    /// Every candidate path that currently exists as an executable file.
+    public static func installedPaths(
+        home: String = NSHomeDirectory(),
+        isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
+    ) -> [String] {
+        candidates(home: home).filter(isExecutable)
+    }
+
+    /// Removes installed `agy` binaries at candidate paths, returning any failures.
+    @discardableResult
+    public static func removeInstalledBinaries(
+        home: String = NSHomeDirectory(),
+        isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) },
+        removeItem: (String) throws -> Void = { try FileManager.default.removeItem(atPath: $0) }
+    ) -> [(path: String, error: String)] {
+        var failures: [(String, String)] = []
+        for path in installedPaths(home: home, isExecutable: isExecutable) {
+            do {
+                try removeItem(path)
+            } catch {
+                failures.append((path, error.localizedDescription))
+            }
+        }
+        return failures
+    }
 }
