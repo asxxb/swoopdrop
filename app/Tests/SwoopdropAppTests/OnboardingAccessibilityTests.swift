@@ -56,13 +56,13 @@ func onboardingState() -> AppState {
 /// Renders one screen and returns what it gave VoiceOver. Yields the main
 /// actor first, so tests in other suites waiting on the main queue keep running.
 @MainActor
-func spoken(_ step: OnboardingStep, _ state: AppState) async -> [OBAccessibilityLog.Entry] {
+func spoken(_ step: OnboardingStep, _ state: AppState, openProvider: String? = "agy") async -> [OBAccessibilityLog.Entry] {
     try? await Task.sleep(nanoseconds: 2_000_000)
     _ = NSApplication.shared
     OBAccessibilityLog.entries = []
     OBAccessibilityLog.recording = true
     defer { OBAccessibilityLog.recording = false }
-    let r = ImageRenderer(content: OnboardingView(state: state, flow: .walked(to: step)).environment(\.onboardingStatic, true))
+    let r = ImageRenderer(content: OnboardingView(state: state, flow: .walked(to: step), openProvider: openProvider).environment(\.onboardingStatic, true))
     r.scale = 0.25  // only the view bodies matter here, not the pixels
     let image = r.cgImage
     #expect(image != nil, "\(step.name): did not render")
@@ -72,8 +72,8 @@ func spoken(_ step: OnboardingStep, _ state: AppState) async -> [OBAccessibility
 /// What each screen must give VoiceOver, controls and text.
 let expectedLabels: [OnboardingStep: [String]] = [
     .welcome: ["Swoopdrop", "Get started"],
-    .model: ["Step 1 of 6: Model", "Pick your model", "Base URL", "API key", "Save key",
-             "Model name", "Refresh models", "Just looking? Use the Demo model", "Back", "Skip", "Continue"],
+    .model: ["Step 1 of 6: Model", "Pick your model", "Antigravity CLI", "Help with AGY CLI",
+             "Your own endpoint", "Another CLI", "Demo model", "Back", "Skip", "Continue"],
     .share: ["Step 2 of 6: What is sent", "What is sent, and to whom", "Swoopdrop sends your screen",
              "Share: Whole screen", "Share: Private mode: one app", "Back", "I understand"],
     .permissions: ["Let Swoopdrop see, hear and act", "Accessibility: ", "Screen Recording: ", "Microphone: ", "Speech Recognition: ", "Back", "Continue"],
@@ -141,4 +141,24 @@ let expectedLabels: [OnboardingStep: [String]] = [
     #expect(all.footerNote == "4 of 4 allowed")
     let three = OnboardingView(state: state, flow: .walked(to: .permissions), previewGrants: [true, true, true, false])
     #expect(three.footerNote == "3 of 4 allowed")
+}
+
+@MainActor
+@Test func modelProviderPanelsExposeVoiceOverLabelsAndHints() async {
+    let state = onboardingState()
+    let expected: [(provider: String, labels: [String])] = [
+        ("endpoint", ["Base URL", "API key", "Save key", "Model name", "Refresh models"]),
+        ("demo", ["Use the Demo model"]),
+    ]
+    for (provider, wantLabels) in expected {
+        let entries = await spoken(.model, state, openProvider: provider)
+        let labels = entries.map(\.label)
+        for want in wantLabels {
+            #expect(labels.contains { $0.contains(want) }, "\(provider): nothing labelled \"\(want)\"")
+        }
+        for e in entries {
+            #expect(!e.label.isEmpty, "\(provider): an element with no label")
+            if e.control { #expect(!(e.hint ?? "").isEmpty, "\(provider): \"\(e.label)\" has no hint") }
+        }
+    }
 }

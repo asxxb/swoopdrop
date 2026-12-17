@@ -20,6 +20,7 @@ struct OnboardingView: View {
     @State var keyDraft = KeychainDraft()
     @State private var agyCode = ""
     @State private var showAgyHelp = false
+    @State private var openProvider: String?
     @State var apps: [String] = []
     @State var guide: GuidePhase
     @State var guideTask: Task<Void, Never>?
@@ -38,11 +39,12 @@ struct OnboardingView: View {
     static let heroHeight: CGFloat = 168
 
     init(state: AppState, flow: OnboardingFlow = OnboardingFlow(), guide: GuidePhase = .idle,
-         previewGrants: [Bool]? = nil, finish: @escaping () -> Void = {}) {
+         previewGrants: [Bool]? = nil, openProvider: String? = "agy", finish: @escaping () -> Void = {}) {
         self.state = state
         _speech = ObservedObject(wrappedValue: state.speechPermission)
         _flow = State(initialValue: flow)
         _guide = State(initialValue: guide)
+        _openProvider = State(initialValue: openProvider)
         self.previewGrants = previewGrants
         self.finish = finish
     }
@@ -324,11 +326,48 @@ struct OnboardingView: View {
     static let demoLine = "Demo runs on this Mac and never acts. It shows a plan and where it would act. Use your configured model to get work done."
 
     @ViewBuilder var modelStep: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(ProviderCatalog.all) { option in
+                ProviderRow(option: option,
+                            state: providerState(option),
+                            recipient: option.id == "endpoint" ? endpointRecipient : nil,
+                            expanded: openProvider == option.id,
+                            onTap: { openProvider = (openProvider == option.id) ? nil : option.id }) {
+                    providerContent(option)
+                }
+            }
+            Text(dataLine).font(.callout).foregroundStyle(OB.ink2).padding(.top, 2)
+        }
+        .onAppear { if !isStatic { state.refreshAgy() } }
+    }
+
+    var endpointRecipient: String? {
+        let r = state.recipients
+        return r.isEmpty ? nil : Disclosure.list(r)
+    }
+
+    var selectedProviderID: String { state.demoMode ? "demo" : (state.useAgy ? "agy" : "endpoint") }
+
+    func providerState(_ o: ProviderOption) -> ProviderState {
+        switch o.id {
+        case "agy": return (state.useAgy && !state.demoMode) ? .inUse : (state.agyStatus == .ready ? .ready : .notSetUp)
+        case "endpoint": return (!state.useAgy && !state.demoMode) ? .inUse : (hasKey ? .ready : .notSetUp)
+        case "demo": return state.demoMode ? .inUse : .notSetUp
+        default: return .notSetUp
+        }
+    }
+
+    @ViewBuilder func providerContent(_ o: ProviderOption) -> some View {
+        switch o.id {
+        case "agy": agySetup
+        case "endpoint": endpointSetup
+        case "demo": demoSetup
+        default: EmptyView()
+        }
+    }
+
+    @ViewBuilder var endpointSetup: some View {
         VStack(alignment: .leading, spacing: 12) {
-            agyCard
-            Text("Or use your own OpenAI-compatible endpoint")
-                .font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
-                .padding(.top, 4)
             HStack(spacing: 10) {
                 Text("Base URL").font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
                     .frame(width: 72, alignment: .leading)
@@ -350,8 +389,97 @@ struct OnboardingView: View {
             }
             keyRow
             modelRow
-            Text(dataLine).font(.callout).foregroundStyle(OB.ink2)
-            modelDetail
+            if state.useAgy || state.demoMode {
+                Button("Use this endpoint") {
+                    state.useAgy = false
+                    state.demoMode = false
+                    state.applyBrainSettings()
+                }
+                .buttonStyle(OBSecondaryButton())
+                .obControl("Use this endpoint", hint: "Plans with the endpoint above")
+            }
+        }
+    }
+
+    @ViewBuilder var demoSetup: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(Self.demoLine).font(.callout).foregroundStyle(OB.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+            if !state.demoMode {
+                Button("Use the Demo model") {
+                    state.useAgy = false
+                    state.useDemoModel()
+                    state.applyBrainSettings()
+                }
+                .buttonStyle(OBSecondaryButton())
+                .obControl("Use the Demo model", hint: "A scripted model with no key and no network")
+            }
+        }
+    }
+
+    @ViewBuilder var agySetup: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            switch state.agyStatus {
+            case .unknown, .checking:
+                agyBusy("Checking…")
+            case .notInstalled:
+                Button("Install AGY CLI") { state.installAgy() }
+                    .buttonStyle(OBSecondaryButton())
+                    .obControl("Install AGY CLI", hint: "Runs Google's official installer for the agy command")
+            case .installing:
+                agyBusy("Installing AGY CLI… about a minute", bar: true)
+            case .needsLogin:
+                Button("Sign in with Google") { state.beginAgyLogin() }
+                    .buttonStyle(OBSecondaryButton())
+                    .obControl("Sign in with Google", hint: "Opens Google sign-in in your browser")
+            case .signingIn:
+                agyBusy("Opening Google sign-in…")
+            case .awaitingCode:
+                HStack(spacing: 10) {
+                    SecureField("Paste the code from your browser (within 60 s)", text: $agyCode)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit { state.submitAgyCode(agyCode); agyCode = "" }
+                    Button("Continue") { state.submitAgyCode(agyCode); agyCode = "" }
+                        .buttonStyle(OBSecondaryButton())
+                        .disabled(agyCode.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            case .verifying:
+                agyBusy("Verifying…")
+            case .ready:
+                if state.useAgy {
+                    Text("Antigravity is your planner.").font(.callout).foregroundStyle(OB.ink2)
+                } else {
+                    Button("Use AGY CLI") { state.useAgyModel() }
+                        .buttonStyle(OBSecondaryButton())
+                        .obControl("Use AGY CLI", hint: "Plans with the Antigravity CLI")
+                }
+            case .failed(let message):
+                HStack(spacing: 10) {
+                    Text(message).font(.callout).foregroundStyle(OB.ink)
+                    Button("Retry") { state.refreshAgy() }.buttonStyle(OBTextButton(accent: true))
+                }
+            }
+            HStack(spacing: 8) {
+                Text("Screenshots are sent to Google. Use a throwaway account, not your main one.")
+                    .font(.callout).foregroundStyle(OB.ink2)
+                Button { showAgyHelp.toggle() } label: { Image(systemName: "info.circle") }
+                    .buttonStyle(.plain).foregroundStyle(OB.ink2)
+                    .obControl("Help with AGY CLI", hint: "Shows how to set up the AGY CLI yourself in Terminal")
+                    .popover(isPresented: $showAgyHelp, arrowEdge: .bottom) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Not working here?").font(.headline)
+                            Text("Set it up yourself in Terminal:").font(.callout)
+                            Text("1. Install it:").font(.callout)
+                            Text(AgyCLI.installCommand)
+                                .font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+                            Text("2. Run agy and sign in with your Google account.").font(.callout)
+                            Text("3. Reopen Swoopdrop and click Use AGY CLI.").font(.callout)
+                            Text("Google may refuse some accounts. If so, try another personal Google account.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                        .padding(16).frame(width: 340, alignment: .leading)
+                    }
+            }
         }
     }
 
@@ -391,90 +519,6 @@ struct OnboardingView: View {
             }
             if bar && !reduceMotion { ProgressView().progressViewStyle(.linear) }
         }
-    }
-
-    @ViewBuilder var agyCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                Text("Antigravity CLI").font(.system(.headline, weight: .bold)).foregroundStyle(OB.ink)
-                Text("Free with your Google account").font(.callout).foregroundStyle(OB.ink2)
-                Button { showAgyHelp.toggle() } label: {
-                    Image(systemName: "info.circle")
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(OB.ink2)
-                .obControl("Help with AGY CLI", hint: "Shows how to set up the AGY CLI yourself in Terminal")
-                .popover(isPresented: $showAgyHelp, arrowEdge: .bottom) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Not working here?").font(.headline)
-                        Text("Set it up yourself in Terminal:").font(.callout)
-                        Text("1. Install it:").font(.callout)
-                        Text(AgyCLI.installCommand)
-                            .font(.system(.callout, design: .monospaced))
-                            .textSelection(.enabled)
-                        Text("2. Run agy and sign in with your Google account.").font(.callout)
-                        Text("3. Reopen Swoopdrop and click Use AGY CLI.").font(.callout)
-                        Text("Google may refuse some accounts. If so, try another personal Google account.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    .padding(16)
-                    .frame(width: 340, alignment: .leading)
-                }
-                Spacer(minLength: 0)
-                if state.useAgy { OBStatusTag(on: true, onText: "AGY CLI in use") }
-            }
-            switch state.agyStatus {
-            case .unknown, .checking:
-                agyBusy("Checking…")
-            case .notInstalled:
-                Button("Install AGY CLI") { state.installAgy() }
-                    .buttonStyle(OBSecondaryButton())
-                    .obControl("Install AGY CLI", hint: "Runs Google's official installer for the agy command")
-            case .installing:
-                agyBusy("Installing AGY CLI… about a minute", bar: true)
-            case .needsLogin:
-                HStack(spacing: 10) {
-                    Button("Sign in with Google") { state.beginAgyLogin() }
-                        .buttonStyle(OBSecondaryButton())
-                        .obControl("Sign in with Google", hint: "Opens Google sign-in in your browser")
-                    Button("I've signed in") { state.refreshAgy() }
-                        .buttonStyle(OBTextButton(accent: true))
-                }
-            case .signingIn:
-                agyBusy("Opening Google sign-in…")
-            case .awaitingCode:
-                HStack(spacing: 10) {
-                    SecureField("Paste the code from your browser (within 60 s)", text: $agyCode)
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit { state.submitAgyCode(agyCode); agyCode = "" }
-                    Button("Continue") { state.submitAgyCode(agyCode); agyCode = "" }
-                        .buttonStyle(OBSecondaryButton())
-                        .disabled(agyCode.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
-            case .verifying:
-                agyBusy("Verifying…")
-            case .ready:
-                if state.useAgy {
-                    Button("Use my endpoint instead") { state.useAgy = false; state.applyBrainSettings() }
-                        .buttonStyle(OBTextButton(accent: true))
-                } else {
-                    Button("Use AGY CLI") { state.useAgyModel() }
-                        .buttonStyle(OBSecondaryButton())
-                        .obControl("Use AGY CLI", hint: "Plans with the Antigravity CLI instead of the endpoint below")
-                }
-            case .failed(let message):
-                HStack(spacing: 10) {
-                    Text(message).font(.callout).foregroundStyle(OB.ink)
-                    Button("Retry") { state.refreshAgy() }.buttonStyle(OBTextButton(accent: true))
-                }
-            }
-            Text("Screenshots are sent to Google. Not recommended for automation on your main Google account.")
-                .font(.callout).foregroundStyle(OB.ink2)
-        }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.06)))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.15)))
-        .onAppear { if !isStatic { state.refreshAgy() } }
     }
 
     @ViewBuilder var keyRow: some View {
@@ -884,7 +928,7 @@ struct OnboardingView: View {
             OB.sky(scheme)
             switch flow.step {
             case .welcome: EmptyView()
-            case .model: ModelArt(demoMode: state.demoMode)
+            case .model: ProviderConstellation(selected: selectedProviderID)
             case .share: ShareArt(recipients: state.shownRecipients, privateApp: state.captureMode == .app ? (state.sharedApp ?? "One app") : nil)
             case .permissions: PermissionsArt(granted: [axGranted, screenGranted, micGranted, speechGranted])
             case .voice: VoiceArt()
