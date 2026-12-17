@@ -96,6 +96,42 @@ extension AppState {
         demoMode = false
         useAgy = true
         applyBrainSettings()
+        startAgyUsageUpdates()
+    }
+
+    /// Checks usage now and every 5 minutes while AGY is in use; safe to call repeatedly.
+    func startAgyUsageUpdates() {
+        agyUsageTimer?.invalidate()
+        guard useAgy else { agyUsageTimer = nil; agyQuota = []; return }
+        refreshAgyUsage()
+        agyUsageTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
+            self?.refreshAgyUsage()
+        }
+    }
+
+    /// Reads `agy -p "/usage"` (instant, no model call) into `agyQuota`.
+    func refreshAgyUsage() {
+        guard useAgy, let agy = AgyCLI.find() else { agyQuota = []; return }
+        DispatchQueue.global().async { [weak self] in
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: agy)
+            p.arguments = ["-p", "/usage"]
+            let out = Pipe()
+            p.standardOutput = out
+            p.standardError = FileHandle.nullDevice
+            p.standardInput = FileHandle.nullDevice
+            do { try p.run() } catch { return }
+            let killer = DispatchWorkItem { if p.isRunning { p.terminate() } }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 20, execute: killer)
+            let data = out.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit()
+            killer.cancel()
+            let quota = AgyUsage.parse(String(decoding: data, as: UTF8.self))
+            DispatchQueue.main.async {
+                guard let self, self.useAgy else { return }
+                if !quota.isEmpty { self.agyQuota = quota }
+            }
+        }
     }
 }
 

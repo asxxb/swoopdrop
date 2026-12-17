@@ -27,6 +27,9 @@ struct PopoverView: View {
                 shortcutNotice(note, dismissable: state.talkMovedNote != nil).padding(.horizontal, 14).padding(.top, 6)
             }
             mode.padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 12)
+            if state.useAgy && !state.agyQuota.isEmpty {
+                agyUsage.padding(.horizontal, 14).padding(.bottom, 12)
+            }
             if let a = state.answer {
                 Divider().overlay(P.hairline)
                 answerCard(a).padding(14)
@@ -188,6 +191,34 @@ struct PopoverView: View {
                  ? "Demo mode always runs as a dry run (or Guide): it plans and clicks nothing."
                  : state.mode.note).font(T.callout).foregroundStyle(P.ink2)
                 .animation(Theme.Motion.snappy, value: state.mode)
+        }
+    }
+
+    var agyUsage: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(state.agyQuota, id: \.name) { q in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("AGY · \(q.name)").font(T.caption).foregroundStyle(P.ink2)
+                        Spacer(minLength: 0)
+                        Text("\(q.remainingPercent)% left").font(T.caption).foregroundStyle(P.ink2)
+                    }
+                    GeometryReader { g in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(P.ink3.opacity(0.25))
+                            Capsule()
+                                .fill(q.remainingPercent > 50 ? P.landed : (q.remainingPercent > 20 ? P.hold : P.cutaway))
+                                .frame(width: g.size.width * CGFloat(q.remainingPercent) / 100)
+                        }
+                    }
+                    .frame(height: 6)
+                    if let reset = q.resetsAt {
+                        Text("Resets \(reset.formatted(.relative(presentation: .named)))")
+                            .font(T.caption).foregroundStyle(P.ink3)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
         }
     }
 

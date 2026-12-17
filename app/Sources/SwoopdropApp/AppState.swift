@@ -146,6 +146,8 @@ final class AppState: ObservableObject {
     @Published var demoMode: Bool { didSet { defaults.set(demoMode, forKey: "demoMode") } }
     @Published var useAgy: Bool { didSet { defaults.set(useAgy, forKey: "useAgy") } }
     @Published var agyStatus: AgyStatus = .unknown
+    @Published var agyQuota: [AgyQuota] = []
+    var agyUsageTimer: Timer?
     var agyLogin: AgyLogin?
     var agyLoginURL: URL?
     @Published var availableModels: [String] = []
@@ -477,6 +479,7 @@ final class AppState: ObservableObject {
 
     /// Start the local brain if needed (and allowed), then open the session.
     func connect() {
+        startAgyUsageUpdates()
         let attempt = UUID()
         connectionAttempt = attempt
         session?.close()
