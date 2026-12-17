@@ -76,9 +76,11 @@ SYSTEM_PROMPT = _platform_prompt()
 # With the Swoopdrop app as the client, `open "Name"` opens and switches apps in
 # every mode. The terminal runner has no such command and keeps Spotlight.
 _MAC_SPOTLIGHT_LINE = """- Prefer keyboard shortcuts: cmd+space opens Spotlight, cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+tab switches apps."""
-_MAC_OPEN_LINES = """- To open an app or a folder, or to switch to an app, write open "Name" (open "Safari", open "TextEdit", open "Downloads"). Never use Spotlight (cmd+space) or cmd+tab for that: system-wide shortcuts do not reach the app you are working in.
-- To draft or compose an email in Gmail, NEVER click the Compose button or aim clicks at To / Subject / Body fields. Open Gmail's prefilled compose URL in one step with open "https://mail.google.com/mail/?view=cm&fs=1&to=...&su=...&body=...", percent-encoding special characters (space as %20, newline as %0A, & as %26, ? as %3F) — example: open "https://mail.google.com/mail/?view=cm&fs=1&to=name@example.com&su=Project%20update&body=Hi%2C%0AHere%20is%20the%20update.". This only opens a draft and never sends it. Only mail.google.com URLs are allowed with open.
-- Prefer keyboard shortcuts inside an app: cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+n a new window or document."""
+_MAC_OPEN_LINES = """- To open an app or a folder, or to switch to an app, write open "Name" (open "Google Chrome", open "TextEdit", open "Downloads"). Never use Spotlight (cmd+space) or cmd+tab for that: system-wide shortcuts do not reach the app you are working in.
+- The user's browser is Google Chrome. For any web task, use Chrome unless the task names another browser.
+- Prefer keyboard shortcuts inside an app: cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+n a new window or document.
+- Browser tabs: if the page or site the user names is already open in a tab, switch to it instead of opening a new one: press cmd+shift+a (Chrome's Tab Search), type a word from that tab's title (for example Gmail), then press return. Never open a new tab or type an address for a page that is already open, and never open the same page twice. After switching tabs, end the turn and check the next screenshot before doing anything else.
+- Gmail: with the Gmail tab in front and a click inside the page, press c to start a message (if nothing opens, click the Compose button once). If a compose window is already open, use it. Type the address in To, press tab to reach Subject, type it, press tab to reach the body, then type it. Check the screenshot after each field. Never send."""
 OPEN_COMMAND_LINE = (
     'open "Name"               (open an app, folder, or allowed mail.google.com compose URL: open "Safari")\n'
     "copy X Y W H              (copy that part of the screenshot to the clipboard as a picture; paste it with press cmd+v)\n"

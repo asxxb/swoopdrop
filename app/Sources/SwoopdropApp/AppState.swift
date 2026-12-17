@@ -391,10 +391,16 @@ final class AppState: ObservableObject {
 
     var providerSpec: String { BrainLaunch.spec(model: model, demo: demoMode, agy: useAgy, opencode: useOpencode) }
 
-    /// Voice and decider flags for the brain we start (a brain someone else runs keeps its own).
+    /// Voice, decider, and run-log flags for the brain we start (a brain someone else runs keeps its own).
     var brainArguments: [String] {
         BrainLaunch.Voice(language: voiceLanguage).serveArguments
             + BrainLaunch.deciderArguments(agy: useAgy, opencode: useOpencode)
+            + ["--runs-dir", AppState.runsDirectory.path]
+    }
+
+    static var runsDirectory: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Swoopdrop/runs", isDirectory: true)
     }
 
     // MARK: - What leaves the Mac

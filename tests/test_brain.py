@@ -577,10 +577,9 @@ def test_prompt_includes_gmail_draft_url_rule_for_mac_app():
     from swoopdrop.brain.prompt import system_prompt
 
     app = system_prompt(platform="macos", app_client=True)
-    assert "https://mail.google.com/mail/?view=cm&fs=1&to=" in app
-    assert "%20" in app and "%0A" in app and "never sends" in app
-    assert "Only mail.google.com URLs are allowed" in app
-    assert "mail.google.com/mail/?view=cm" not in system_prompt(platform="macos", app_client=False)
+    assert "Chrome's Tab Search" in app and "cmd+shift+a" in app
+    assert "press c to start a message" in app and "Never send." in app
+    assert "Chrome's Tab Search" not in system_prompt(platform="macos", app_client=False)
 
 
 def test_form_filling_task_gets_higher_turn_limit():
