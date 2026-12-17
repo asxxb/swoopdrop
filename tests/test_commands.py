@@ -90,3 +90,13 @@ def test_code_fences_and_flush():
     out = parse_all(text)
     assert [c.verb for c in out] == ["click", "press", "done"]
     assert [c.index for c in out] == [0, 1, 2]
+
+
+def test_open_allows_long_https_urls_up_to_type_cap():
+    long_url = "https://mail.google.com/mail/?view=cm&fs=1&to=swati@gmail.com&su=Hello&body=" + ("a" * 350)
+    assert len(long_url) > 200
+    parsed = cmd(f'open "{long_url}"')
+    assert parsed.verb == "open"
+    assert parsed.args["text"] == long_url
+    assert isinstance(parse_line('open "' + ("Safari " * 40) + '"'), Rejected)
+    assert isinstance(parse_line('open "https://mail.google.com/' + ("a" * 2001) + '"'), Rejected)

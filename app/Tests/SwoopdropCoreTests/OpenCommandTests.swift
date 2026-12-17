@@ -51,4 +51,14 @@ import Testing
         #expect(resolve("Utilities/Terminal") == nil)  // app names have no slash
         #expect(resolve("~someone") == nil)
     }
+
+    @Test func allowsOnlyAllowlistedHTTPSURLs() {
+        let gmail = "https://mail.google.com/mail/?view=cm&fs=1&to=swati@gmail.com&su=Hi%20there&body=Line%201"
+        #expect(resolve(gmail) == .url(URL(string: gmail)!))
+        #expect(resolve("https://MAIL.GOOGLE.COM/mail/?view=cm") == .url(URL(string: "https://MAIL.GOOGLE.COM/mail/?view=cm")!))
+        #expect(resolve("http://mail.google.com/mail/") == nil)
+        #expect(resolve("https://evil.example/mail/") == nil)
+        #expect(resolve("https://user@mail.google.com/mail/") == nil)
+        #expect(resolve("file:///Applications/Safari.app") == nil)
+    }
 }

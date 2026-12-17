@@ -11,6 +11,10 @@ import Foundation
 public enum OpenTarget: Equatable, Sendable {
     case folder(path: String)
     case app(path: String)
+    case url(URL)
+
+    /// Hosts `open "https://…"` may reach. Everything else is refused as not found.
+    public static let allowedURLHosts: Set<String> = ["mail.google.com"]
 
     /// Spoken folder names -> path under the home folder ("" = home itself),
     /// or an absolute path.
@@ -32,6 +36,10 @@ public enum OpenTarget: Equatable, Sendable {
                                list: (String) -> [String]) -> OpenTarget? {
         let n = name.trimmingCharacters(in: .whitespaces)
         guard !n.isEmpty, !n.contains("\0") else { return nil }
+        if let url = URL(string: n), url.scheme?.lowercased() == "https", let host = url.host?.lowercased(),
+           allowedURLHosts.contains(host), url.user == nil, url.password == nil {
+            return .url(url)
+        }
         if n.hasPrefix("/") || n == "~" || n.hasPrefix("~/") {
             let raw = n.hasPrefix("~") ? home + n.dropFirst() : n
             let path = (raw as NSString).standardizingPath

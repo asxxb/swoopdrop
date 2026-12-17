@@ -646,6 +646,11 @@ public final class Executor {
                 failed = e != nil
                 done.signal()
             }
+        case .url(let url):
+            ws.open(url, configuration: cfg) { _, e in
+                failed = e != nil
+                done.signal()
+            }
         }
         if done.wait(timeout: .now() + 5) == .timedOut { return "open_timeout" }
         return failed ? "open_failed" : nil
@@ -676,6 +681,9 @@ public final class Executor {
             if !isTargetApp(path) { return fail("off_target_app") }
         case .folder:
             kind = "folder"
+            if targetApp != nil { return fail("off_target_app") }
+        case .url:
+            kind = "url"
             if targetApp != nil { return fail("off_target_app") }
         }
         if mode == .dryRun {

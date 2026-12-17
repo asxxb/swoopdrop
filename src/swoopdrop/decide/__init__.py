@@ -12,6 +12,7 @@ DECIDERS: dict[str, str] = {
     "local": "local",
     "heuristic": "local",
     "none": "local",
+    "vision": "vision",
 }
 
 
@@ -20,4 +21,8 @@ def get_decider(spec: str, config: Config | None = None) -> Decider:
     kind, rest = split_spec(spec)
     if kind not in DECIDERS:
         raise ValueError(f"unknown decider {kind!r}; known: {', '.join(sorted(DECIDERS))}")
+    if DECIDERS[kind] == "vision":
+        from .vision import create as create_vision
+
+        return create_vision(rest, config)
     return create(rest, config)

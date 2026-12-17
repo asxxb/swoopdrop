@@ -158,6 +158,14 @@ public enum BrainLaunch {
         return "openai-compatible:\(m.isEmpty ? fallbackModel : m)"
     }
 
+    /// The completion check asks the active CLI to judge the final screenshot.
+    /// Nothing is added for the endpoint or the Demo model.
+    public static func deciderArguments(agy: Bool, opencode: Bool) -> [String] {
+        if agy { return ["--decider", "vision:\(AgyCLI.spec)"] }
+        if opencode { return ["--decider", "vision:\(OpencodeCLI.spec)"] }
+        return []
+    }
+
     /// An absolute WebSocket endpoint from the app's Brain settings.
     public static func sessionURL(_ value: String) -> URL? {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)

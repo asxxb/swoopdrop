@@ -100,4 +100,12 @@ import Testing
         #expect(Keys.flags(for: ["cmd", "shift"]) == 0x0012_0000)
         #expect(Keys.codes["return"] == 36)
     }
+
+    @Test func openURLMaxLength() {
+        let longURL = "https://mail.google.com/mail/?view=cm&fs=1&to=a@b.com&su=Hi&body=" + String(repeating: "x", count: 350)
+        #expect(CommandParser.parse("open \"\(longURL)\"")?.command == .open(target: longURL))
+        #expect(CommandParser.parse("open \"\(String(repeating: "a", count: 250))\"")?.command == nil)
+        let tooLongURL = "https://mail.google.com/mail/?body=" + String(repeating: "x", count: 2001)
+        #expect(CommandParser.parse("open \"\(tooLongURL)\"")?.command == nil)
+    }
 }

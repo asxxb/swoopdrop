@@ -391,8 +391,11 @@ final class AppState: ObservableObject {
 
     var providerSpec: String { BrainLaunch.spec(model: model, demo: demoMode, agy: useAgy, opencode: useOpencode) }
 
-    /// Voice flags for the brain we start (a brain someone else runs keeps its own).
-    var brainArguments: [String] { BrainLaunch.Voice(language: voiceLanguage).serveArguments }
+    /// Voice and decider flags for the brain we start (a brain someone else runs keeps its own).
+    var brainArguments: [String] {
+        BrainLaunch.Voice(language: voiceLanguage).serveArguments
+            + BrainLaunch.deciderArguments(agy: useAgy, opencode: useOpencode)
+    }
 
     // MARK: - What leaves the Mac
 

@@ -571,3 +571,36 @@ def test_multi_step_phrasing_does_not_early_finish_as_single_action():
     assert not is_single_action_task("click Wi-Fi and connect to Home")
     assert not is_single_action_task("open Settings, then click Wi-Fi")
     assert not is_single_action_task("finish the setup wizard")
+
+
+def test_prompt_includes_gmail_draft_url_rule_for_mac_app():
+    from swoopdrop.brain.prompt import system_prompt
+
+    app = system_prompt(platform="macos", app_client=True)
+    assert "https://mail.google.com/mail/?view=cm&fs=1&to=" in app
+    assert "%20" in app and "%0A" in app and "never sends" in app
+    assert "Only mail.google.com URLs are allowed" in app
+    assert "mail.google.com/mail/?view=cm" not in system_prompt(platform="macos", app_client=False)
+
+
+def test_form_filling_task_gets_higher_turn_limit():
+    from swoopdrop.brain.loop import effective_max_turns, is_form_task
+
+    assert is_form_task("Open the Gmail tab and draft a mail to swati@gmail.com")
+    assert is_form_task("fill out the signup form")
+    assert not is_form_task("click Wi-Fi")
+    assert effective_max_turns("fill out the registration form", 6) == 10
+    assert effective_max_turns("click Wi-Fi", 6) == 6
+    assert effective_max_turns("fill out the registration form", 3) == 3
+
+    # 7-turn form-filling task finishes under default max_turns=6 (bumped to 10),
+    # while a 7-turn non-form task hits max_turns at 6.
+    turns = [f"wait 10\n" for _ in range(6)] + ['done "submitted"\n']
+    form_brain, form_provider, _, _ = make(turns, max_turns=6)
+    form_res = asyncio.run(form_brain.run("fill out the registration form"))
+    assert form_res.status == "done" and form_res.turns == 7
+    assert "Turn 1 of 10" in form_provider.calls[0]["messages"][1].content
+
+    plain_brain, _, _, _ = make(turns, max_turns=6)
+    plain_res = asyncio.run(plain_brain.run("do seven unrelated clicks"))
+    assert plain_res.status == "max_turns" and plain_res.turns == 6

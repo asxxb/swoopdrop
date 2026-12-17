@@ -384,8 +384,10 @@ def parse_line(
             return bad("type needs text")
         if verb == "type" and len(text) > MAX_TYPE_CHARS:
             return bad(f"type text longer than {MAX_TYPE_CHARS} chars")
-        if verb == "open" and not (text.strip() and len(text) <= MAX_OPEN_CHARS and text.isprintable()):
-            return bad(f"open needs an app or folder name (1-{MAX_OPEN_CHARS} printable chars)")
+        if verb == "open":
+            cap = MAX_TYPE_CHARS if text.startswith("https://") else MAX_OPEN_CHARS
+            if not (text.strip() and len(text) <= cap and text.isprintable()):
+                return bad(f"open needs an app or folder name (1-{cap} printable chars)")
         return Command(verb, {"text": text}, raw, index)
 
     tokens = [t for t in re.split(r"[\s,]+", rest) if t]

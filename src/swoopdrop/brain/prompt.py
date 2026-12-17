@@ -77,9 +77,10 @@ SYSTEM_PROMPT = _platform_prompt()
 # every mode. The terminal runner has no such command and keeps Spotlight.
 _MAC_SPOTLIGHT_LINE = """- Prefer keyboard shortcuts: cmd+space opens Spotlight, cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+tab switches apps."""
 _MAC_OPEN_LINES = """- To open an app or a folder, or to switch to an app, write open "Name" (open "Safari", open "TextEdit", open "Downloads"). Never use Spotlight (cmd+space) or cmd+tab for that: system-wide shortcuts do not reach the app you are working in.
+- To draft or compose an email in Gmail, NEVER click the Compose button or aim clicks at To / Subject / Body fields. Open Gmail's prefilled compose URL in one step with open "https://mail.google.com/mail/?view=cm&fs=1&to=...&su=...&body=...", percent-encoding special characters (space as %20, newline as %0A, & as %26, ? as %3F) — example: open "https://mail.google.com/mail/?view=cm&fs=1&to=name@example.com&su=Project%20update&body=Hi%2C%0AHere%20is%20the%20update.". This only opens a draft and never sends it. Only mail.google.com URLs are allowed with open.
 - Prefer keyboard shortcuts inside an app: cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+n a new window or document."""
 OPEN_COMMAND_LINE = (
-    'open "Name"               (open an app or folder, or switch to an app: open "Safari")\n'
+    'open "Name"               (open an app, folder, or allowed mail.google.com compose URL: open "Safari")\n'
     "copy X Y W H              (copy that part of the screenshot to the clipboard as a picture; paste it with press cmd+v)\n"
 )
 

@@ -57,6 +57,14 @@ _MULTI_ACTION_RE = re.compile(
     r"[,;\n]|\b(and|then|after|before|until|while|wizard|find|search|all|every|through|finish|complete|"
     r"fill|log\s*in|sign\s*in|submit)\b"
 )
+_FORM_TASK_RE = re.compile(
+    r"\b(form|fill\s+(?:out|in)|complete\s+(?:the\s+)?(?:form|application|survey|checkout)|"
+    r"draft|compose|sign\s*up|register|checkout|apply\s+for|survey|questionnaire|"
+    r"(?:write|send|reply\s+to|new)\s+(?:an?\s+)?(?:e-?mail|mail|message)|"
+    r"(?:e-?mail|mail)\b.*\b(?:to|subject|body))\b",
+    re.I,
+)
+_DEFAULT_MAX_TURNS = 6
 
 
 def is_single_action_task(task: str) -> bool:
@@ -72,9 +80,22 @@ def is_single_action_task(task: str) -> bool:
     return bool(_SINGLE_ACTION_RE.match(s))
 
 
+def is_form_task(task: str) -> bool:
+    """True for multi-field form-filling or email-drafting tasks that need extra turns."""
+    return bool(_FORM_TASK_RE.search(task))
+
+
+def effective_max_turns(task: str, max_turns: int, form_max_turns: int = 10) -> int:
+    """Give form-filling tasks a higher default turn budget without overriding explicit test caps."""
+    if max_turns == _DEFAULT_MAX_TURNS and is_form_task(task):
+        return max(max_turns, form_max_turns)
+    return max_turns
+
+
 @dataclass
 class BrainConfig:
-    max_turns: int = 6
+    max_turns: int = _DEFAULT_MAX_TURNS
+    form_max_turns: int = 10
     max_seconds: float = 120.0
     max_tokens: int = 600
     frames_per_turn: int = 1
@@ -290,7 +311,10 @@ class Brain:
             return None
         t0 = time.perf_counter()
         try:
-            answers = await asyncio.wait_for(self.decider.decide(questions, text=text, images=list(images)), 8.0)
+            answers = await asyncio.wait_for(
+                self.decider.decide(questions, text=text, images=list(images)),
+                float(getattr(self.decider, "timeout_s", 8.0)),
+            )
         except Exception as exc:
             self.print(f"decide {','.join(q.name for q in questions)} failed: {type(exc).__name__}: {str(exc)[:120]}")
             self._log("decision_error", questions=[q.name for q in questions], error=str(exc)[:300])
@@ -693,7 +717,7 @@ class Brain:
             task=self.task,
             frame=frame,
             turn=turn,
-            max_turns=self.cfg.max_turns,
+            max_turns=getattr(self, "_max_turns", self.cfg.max_turns),
             held=self.executor.held.describe(),
             confirmed=self.confirmed,
             feedback=self.feedback,
@@ -1093,6 +1117,8 @@ class Brain:
             self._log("done_check", ok=False, reason=why)
             self.feedback.append(f"You wrote done, but {why}. Check the screen and continue, or say what went wrong.")
             return 0.0
+        if self.cfg.dry_run and getattr(self.decider, "live_only", False):
+            return 0.5  # same as the local decider: nothing on screen to judge in a dry run
         frame = self.ring.newest()
         if frame is None:
             return None
@@ -1134,9 +1160,11 @@ class Brain:
             await self.ground_target(self.transcript[-1], first)
         else:
             await self.ground_target(task, first)
+        max_turns = effective_max_turns(task, self.cfg.max_turns, self.cfg.form_max_turns)
+        self._max_turns = max_turns
         result = RunResult("max_turns")
         turn = 0
-        while turn < self.cfg.max_turns:
+        while turn < max_turns:
             if self.killswitch.stopped:
                 result.status = "stopped"
                 result.summary = self.killswitch.reason or "stopped"
@@ -1159,6 +1187,7 @@ class Brain:
                 self._turn_mutated
                 and self.cfg.early_done_threshold is not None
                 and self.decider is not None
+                and getattr(self.decider, "allow_early_done", True)
                 and not self.cfg.dry_run
             ):
                 # Overlap: the planner starts on the same frame while step_done
@@ -1230,7 +1259,7 @@ class Brain:
                     result.error = "model said done but step_done returned no verdict"
                     break
                 if p is not None and p < self.cfg.done_threshold:
-                    if not self.cfg.dry_run and turn < self.cfg.max_turns:
+                    if not self.cfg.dry_run and turn < max_turns:
                         self.print(f"not done yet: step_done p={p:.2f} < {self.cfg.done_threshold}, continuing")
                         self.feedback.append(
                             f"Verifier thinks the task is not done yet (p={p:.2f}). Check the screen and continue."
