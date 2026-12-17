@@ -144,6 +144,10 @@ final class AppState: ObservableObject {
     @Published var baseURL: String { didSet { defaults.set(baseURL, forKey: "baseURL") } }
     @Published var model: String { didSet { defaults.set(model, forKey: "model") } }
     @Published var demoMode: Bool { didSet { defaults.set(demoMode, forKey: "demoMode") } }
+    @Published var useAgy: Bool { didSet { defaults.set(useAgy, forKey: "useAgy") } }
+    @Published var agyStatus: AgyStatus = .unknown
+    var agyLogin: AgyLogin?
+    var agyLoginURL: URL?
     @Published var availableModels: [String] = []
     @Published var modelsStatus: String?
     @Published var fetchingModels = false
@@ -333,6 +337,7 @@ final class AppState: ObservableObject {
         mode = InputMode(rawValue: d.string(forKey: "mode") ?? "") ?? .background
         brainURL = d.string(forKey: "brainURL") ?? Swoopdrop.defaultBrainURL
         demoMode = d.object(forKey: "demoMode") as? Bool ?? (d.string(forKey: "provider") == "Demo")
+        useAgy = d.bool(forKey: "useAgy")
         baseURL = d.string(forKey: "baseURL") ?? BrainLaunch.defaultBaseURL
         model = d.string(forKey: "model") ?? BrainLaunch.fallbackModel
         driveConsent = d.bool(forKey: "driveConsent")
@@ -380,7 +385,7 @@ final class AppState: ObservableObject {
             UserDefaults(suiteName: "com.apple.HIToolbox")?.array(forKey: "AppleEnabledInputSources") as? [[String: Any]])
     }
 
-    var providerSpec: String { BrainLaunch.spec(model: model, demo: demoMode) }
+    var providerSpec: String { BrainLaunch.spec(model: model, demo: demoMode, agy: useAgy) }
 
     /// Voice flags for the brain we start (a brain someone else runs keeps its own).
     var brainArguments: [String] { BrainLaunch.Voice(language: voiceLanguage).serveArguments }
@@ -499,8 +504,9 @@ final class AppState: ObservableObject {
         brainNote = brain.running ? nil : "Starting the brain"
         let accounts = keyAccountsForBrain
         let read = brainKeys
-        brain.ensure(brainURL: url.absoluteString, providerSpec: providerSpec, baseURL: demoMode ? nil : baseURL,
-                     arguments: brainArguments, keys: { read(accounts) }) { [weak self] outcome in
+        let agy = useAgy
+        brain.ensure(brainURL: url.absoluteString, providerSpec: providerSpec, baseURL: (demoMode || agy) ? nil : baseURL,
+                     arguments: brainArguments, keys: { agy ? [:] : read(accounts) }) { [weak self] outcome in
             // A newer connect() owns the session now; this completion is stale.
             guard let self, self.connectionAttempt == attempt else { return }
             switch outcome {

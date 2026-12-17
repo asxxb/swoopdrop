@@ -149,9 +149,10 @@ public enum BrainLaunch {
         return t
     }
 
-    /// "gpt-4o" -> "openai-compatible:gpt-4o", or "fake:demo" in Demo mode.
-    public static func spec(model: String, demo: Bool = false) -> String {
+    /// "gpt-4o" -> "openai-compatible:gpt-4o", "fake:demo" in Demo mode, "agy:default" with the Antigravity CLI.
+    public static func spec(model: String, demo: Bool = false, agy: Bool = false) -> String {
         if demo { return demoSpec }
+        if agy { return AgyCLI.spec }
         let m = model.trimmingCharacters(in: .whitespacesAndNewlines)
         return "openai-compatible:\(m.isEmpty ? fallbackModel : m)"
     }

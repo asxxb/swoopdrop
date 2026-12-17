@@ -42,7 +42,7 @@ def _config_from_args(args) -> Config:
 def _key_vendor(spec: str) -> str | None:
     """The vendor whose key a spec needs (None = no key needed)."""
     vendor, _ = split_spec(spec)
-    if vendor in {"local", "heuristic", "none", "fake"}:
+    if vendor in {"local", "heuristic", "none", "fake", "agy"}:
         return None
     return vendor
 
@@ -108,6 +108,7 @@ KEY_ENV_FOR = {
 APP_ID = "com.swoopdrop.app"
 APP_PROVIDERS = {
     "openai-compatible": "openai-compatible",
+    "agy": "agy",
     "demo": "fake",
 }
 # Set by Swoopdrop.app on the brain it starts: the key env var names it supplied

@@ -18,6 +18,8 @@ struct OnboardingView: View {
     @ObservedObject var speech: SpeechRecognitionPermission
     @State var flow: OnboardingFlow
     @State var keyDraft = KeychainDraft()
+    @State private var agyCode = ""
+    @State private var showAgyHelp = false
     @State var apps: [String] = []
     @State var guide: GuidePhase
     @State var guideTask: Task<Void, Never>?
@@ -314,6 +316,7 @@ struct OnboardingView: View {
 
     /// Who receives data for the configured endpoint, from the same rule as disclosure.
     var dataLine: String {
+        if state.useAgy { return "Data goes to Google (Antigravity CLI)" }
         let r = state.recipients
         return r.isEmpty ? "Data stays on this Mac" : "Data goes to \(Disclosure.list(r))"
     }
@@ -322,6 +325,10 @@ struct OnboardingView: View {
 
     @ViewBuilder var modelStep: some View {
         VStack(alignment: .leading, spacing: 12) {
+            agyCard
+            Text("Or use your own OpenAI-compatible endpoint")
+                .font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
+                .padding(.top, 4)
             HStack(spacing: 10) {
                 Text("Base URL").font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
                     .frame(width: 72, alignment: .leading)
@@ -374,6 +381,100 @@ struct OnboardingView: View {
                 }
             }
         }
+    }
+
+    func agyBusy(_ text: String, bar: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(text).font(.callout).foregroundStyle(OB.ink2)
+            }
+            if bar && !reduceMotion { ProgressView().progressViewStyle(.linear) }
+        }
+    }
+
+    @ViewBuilder var agyCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Text("Antigravity CLI").font(.system(.headline, weight: .bold)).foregroundStyle(OB.ink)
+                Text("Free with your Google account").font(.callout).foregroundStyle(OB.ink2)
+                Button { showAgyHelp.toggle() } label: {
+                    Image(systemName: "info.circle")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(OB.ink2)
+                .obControl("Help with AGY CLI", hint: "Shows how to set up the AGY CLI yourself in Terminal")
+                .popover(isPresented: $showAgyHelp, arrowEdge: .bottom) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Not working here?").font(.headline)
+                        Text("Set it up yourself in Terminal:").font(.callout)
+                        Text("1. Install it:").font(.callout)
+                        Text(AgyCLI.installCommand)
+                            .font(.system(.callout, design: .monospaced))
+                            .textSelection(.enabled)
+                        Text("2. Run agy and sign in with your Google account.").font(.callout)
+                        Text("3. Reopen Swoopdrop and click Use AGY CLI.").font(.callout)
+                        Text("Google may refuse some accounts. If so, try another personal Google account.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    .padding(16)
+                    .frame(width: 340, alignment: .leading)
+                }
+                Spacer(minLength: 0)
+                if state.useAgy { OBStatusTag(on: true, onText: "AGY CLI in use") }
+            }
+            switch state.agyStatus {
+            case .unknown, .checking:
+                agyBusy("Checking…")
+            case .notInstalled:
+                Button("Install AGY CLI") { state.installAgy() }
+                    .buttonStyle(OBSecondaryButton())
+                    .obControl("Install AGY CLI", hint: "Runs Google's official installer for the agy command")
+            case .installing:
+                agyBusy("Installing AGY CLI… about a minute", bar: true)
+            case .needsLogin:
+                HStack(spacing: 10) {
+                    Button("Sign in with Google") { state.beginAgyLogin() }
+                        .buttonStyle(OBSecondaryButton())
+                        .obControl("Sign in with Google", hint: "Opens Google sign-in in your browser")
+                    Button("I've signed in") { state.refreshAgy() }
+                        .buttonStyle(OBTextButton(accent: true))
+                }
+            case .signingIn:
+                agyBusy("Opening Google sign-in…")
+            case .awaitingCode:
+                HStack(spacing: 10) {
+                    SecureField("Paste the code from your browser (within 60 s)", text: $agyCode)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit { state.submitAgyCode(agyCode); agyCode = "" }
+                    Button("Continue") { state.submitAgyCode(agyCode); agyCode = "" }
+                        .buttonStyle(OBSecondaryButton())
+                        .disabled(agyCode.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            case .verifying:
+                agyBusy("Verifying…")
+            case .ready:
+                if state.useAgy {
+                    Button("Use my endpoint instead") { state.useAgy = false; state.applyBrainSettings() }
+                        .buttonStyle(OBTextButton(accent: true))
+                } else {
+                    Button("Use AGY CLI") { state.useAgyModel() }
+                        .buttonStyle(OBSecondaryButton())
+                        .obControl("Use AGY CLI", hint: "Plans with the Antigravity CLI instead of the endpoint below")
+                }
+            case .failed(let message):
+                HStack(spacing: 10) {
+                    Text(message).font(.callout).foregroundStyle(OB.ink)
+                    Button("Retry") { state.refreshAgy() }.buttonStyle(OBTextButton(accent: true))
+                }
+            }
+            Text("Screenshots are sent to Google. Not recommended for automation on your main Google account.")
+                .font(.callout).foregroundStyle(OB.ink2)
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.15)))
+        .onAppear { if !isStatic { state.refreshAgy() } }
     }
 
     @ViewBuilder var keyRow: some View {

@@ -14,6 +14,7 @@ __all__ = ["get_provider", "VENDORS", "Provider", "Message", "Frame", "ToolSpec"
 # vendor alias -> module name inside swoopdrop.providers
 VENDORS: dict[str, str] = {
     "openai-compatible": "openai_compatible",
+    "agy": "agy",
     "fake": "fake",
 }
 
