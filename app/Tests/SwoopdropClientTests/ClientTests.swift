@@ -944,7 +944,7 @@ import Testing
         #expect(!overlay.isTimerRunning)
         #expect(!overlay.isFollowTimerRunning)
 
-        // Move cursor away: followTimer runs at <= 10 Hz, never the 60 Hz animation loop.
+        // Move cursor away: followTimer runs at followHz (30 Hz), never the 60 Hz animation loop.
         cursor = CGPoint(x: cursor.x + 240, y: cursor.y + 120)
         overlay.onPointerMoved()
         #expect(!overlay.isTimerRunning)
@@ -952,7 +952,7 @@ import Testing
 
         // Advance follow steps until the buddy settles at cursor + restOffset.
         var t = BuddyModel.now
-        for _ in 0..<25 where !overlay.model.cursorSettled {
+        for _ in 0..<75 where !overlay.model.cursorSettled {
             t += 1.0 / OverlayController.followHz
             overlay.model.followStep(pointer: cursor, now: t)
         }

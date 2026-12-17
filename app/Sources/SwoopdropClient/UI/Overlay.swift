@@ -212,7 +212,7 @@ struct PillContent: View {
 /// Owns the overlay windows, stepping animations at 60 Hz only when needed
 /// and driving idle cursor-following at a low rate from pointer-move events.
 public final class OverlayController {
-    public static let followHz: Double = 10
+    public static let followHz: Double = 30
 
     public let model: BuddyModel
     /// The drawing layer: shapes, ink and the answer card (DrawOverlay.swift).

@@ -415,7 +415,7 @@ public final class BuddyModel: ObservableObject {
             velocity = .zero
             return
         }
-        let dt = lastFollow == 0 ? 1.0 / 10 : max(1.0 / 60, min(0.15, t - lastFollow))
+        let dt = lastFollow == 0 ? 1.0 / 30 : max(1.0 / 60, min(0.15, t - lastFollow))
         lastFollow = t
         clockTime = t
         var p = pose
