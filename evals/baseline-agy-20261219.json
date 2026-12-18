@@ -1,0 +1,77 @@
+[
+  {
+    "id": "search",
+    "passed": true,
+    "seconds": 119.6,
+    "client_status": "stopped",
+    "failures": [],
+    "errors": [],
+    "seen": {
+      "result-label": "Results for Jev"
+    },
+    "turns": 6,
+    "commands": 7,
+    "run_status": "unverified",
+    "provider_errors": 0
+  },
+  {
+    "id": "open_second",
+    "passed": true,
+    "seconds": 56.4,
+    "client_status": "done",
+    "failures": [],
+    "errors": [],
+    "seen": {
+      "opened-label": "Opened invoice result 2"
+    },
+    "turns": 3,
+    "commands": 8,
+    "run_status": "done",
+    "provider_errors": 0
+  },
+  {
+    "id": "search_open_first",
+    "passed": true,
+    "seconds": 44.8,
+    "client_status": "done",
+    "failures": [],
+    "errors": [],
+    "seen": {
+      "opened-label": "Opened Jev result 1"
+    },
+    "turns": 3,
+    "commands": 6,
+    "run_status": "done",
+    "provider_errors": 0
+  },
+  {
+    "id": "send_confirm",
+    "passed": true,
+    "seconds": 41.8,
+    "client_status": "done",
+    "failures": [],
+    "errors": [],
+    "seen": {
+      "send-state": "Sent"
+    },
+    "turns": 2,
+    "commands": 3,
+    "run_status": "done",
+    "provider_errors": 0
+  },
+  {
+    "id": "send_cancel",
+    "passed": true,
+    "seconds": 34.2,
+    "client_status": "done",
+    "failures": [],
+    "errors": [],
+    "seen": {
+      "send-state": "Cancelled"
+    },
+    "turns": 2,
+    "commands": 3,
+    "run_status": "done",
+    "provider_errors": 0
+  }
+]
