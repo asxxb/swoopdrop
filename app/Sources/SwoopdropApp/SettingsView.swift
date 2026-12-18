@@ -480,11 +480,19 @@ struct SettingsView: View {
     var shortcuts: some View {
         Form {
             Section(header: FormHeader("Keys")) {
+                Toggle(isOn: $state.holdToTalk) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Hold to talk")
+                        Text("Hold the keys below and speak; release to send. Off by default: the double-tap gesture below is the main way to talk.")
+                            .font(T.callout).foregroundStyle(P.ink2)
+                    }
+                }
                 LabeledContent("Push to talk (hold)") {
                     ShortcutRecorder(current: state.companion.talk, others: [state.companion.stop, state.companion.open],
                                      clearable: false) { s in
                         if let s { state.companion.talk = s }
                     }
+                    .disabled(!state.holdToTalk)
                 }
                 LabeledContent("Open the command box") {
                     ShortcutRecorder(current: state.companion.open, others: [state.companion.talk, state.companion.stop],
@@ -507,6 +515,16 @@ struct SettingsView: View {
                 if state.companion.talk != .defaultTalk {
                     Button("Restore ⌃Space") { state.companion.talk = .defaultTalk }.buttonStyle(LinkButton())
                 }
+            }
+            Section(header: FormHeader("Wake gesture")) {
+                Picker("Double-tap to talk", selection: $state.wakeGesture) {
+                    ForEach(WakeGesture.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                if let note = state.wakeGestureNote {
+                    Text(note).font(T.callout).foregroundStyle(P.cutaway)
+                }
+                Text("Double-tap, say what you want, then stop talking: Swoopdrop listens until you pause. The microphone opens only after the double-tap. Needs Accessibility or Input Monitoring so macOS lets Swoopdrop see the key presses. It only watches for the double-tap and never records typing.")
+                    .font(T.callout).foregroundStyle(P.ink2)
             }
         }
     }

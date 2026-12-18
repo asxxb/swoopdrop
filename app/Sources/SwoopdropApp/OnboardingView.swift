@@ -798,19 +798,22 @@ struct OnboardingView: View {
 
     @ViewBuilder var voiceStep: some View {
         VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 10) {
-                Text("Hold").font(.system(.title3, weight: .semibold)).foregroundStyle(OB.ink)
-                if state.companion.talk == .defaultTalk {
-                    OBKeycap(text: "⌃ control")
-                    Text("+").font(.title3).foregroundStyle(OB.ink2)
-                    OBKeycap(text: "space")
+            VStack(alignment: .leading, spacing: 8) {
+                if state.wakeGesture == .off {
+                    Text("Double-tap is off. Turn it on in Settings > Shortcuts.")
+                        .font(.system(.title3, weight: .semibold)).foregroundStyle(OB.ink)
                 } else {
-                    OBKeycap(text: state.companion.talk.display)
+                    HStack(spacing: 10) {
+                        Text("Double-tap").font(.system(.title3, weight: .semibold)).foregroundStyle(OB.ink)
+                        OBKeycap(text: state.wakeGesture == .doubleOption ? "⌥ option" : "⌃ control")
+                        Text("to talk, in any app.").font(.system(.title3, weight: .semibold)).foregroundStyle(OB.ink)
+                    }
+                    Text("Say what you want, then pause. Swoopdrop stops listening by itself.")
+                        .font(.callout).foregroundStyle(OB.ink2)
                 }
-                Text("to talk, in any app.").font(.system(.title3, weight: .semibold)).foregroundStyle(OB.ink)
             }
-            .accessibilityElement(children: .ignore)
-            .obLabel("Hold \(state.companion.talk.words) to talk, in any app. Change it in Settings > Shortcuts.")
+            .accessibilityElement(children: .combine)
+            .obLabel("Double-tap \(state.wakeGesture == .doubleOption ? "option" : "control") to talk, in any app. Change it in Settings > Shortcuts.")
 
             VStack(alignment: .leading, spacing: 8) {
                 Label("On-device Speech Recognition", systemImage: "cpu")
@@ -824,6 +827,15 @@ struct OnboardingView: View {
             }
             .accessibilityElement(children: .combine)
             .obLabel("On-device Speech Recognition. Apple Speech turns speech into text on this Mac.")
+
+            VStack(alignment: .leading, spacing: 10) {
+                OBSwitch(title: "Also hold \(state.companion.talk.display) to talk",
+                         detail: "Off by default. Hold the keys, speak, release to send.",
+                         isOn: $state.holdToTalk,
+                         hint: "Turns hold-to-talk on or off. Double-tap works either way.")
+                Text("The double-tap needs Accessibility so macOS lets Swoopdrop see the key presses. It only watches for the double-tap and never records what you type.")
+                    .font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
+            }
 
             VStack(alignment: .leading, spacing: 10) {
                 OBSwitch(title: "Also speak replies", detail: "Off by default. Answers are always written on screen; this reads them out loud too.",

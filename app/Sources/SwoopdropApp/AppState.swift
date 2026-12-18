@@ -156,6 +156,12 @@ final class AppState: ObservableObject {
     var wakeGestureChanged: (() -> Void)?
     /// Why the double-tap gesture isn't working (for example Accessibility not granted).
     @Published var wakeGestureNote: String?
+    @Published var holdToTalk: Bool {
+        didSet {
+            defaults.set(holdToTalk, forKey: "holdToTalk")
+            shortcutsChanged?()
+        }
+    }
     // Hands-free listening (started by the wake gesture): ends by itself after silence.
     var silenceTimer: Timer?
     var listenStartedAt = Date()
@@ -357,6 +363,7 @@ final class AppState: ObservableObject {
         useAgy = d.bool(forKey: "useAgy")
         useOpencode = d.bool(forKey: "useOpencode")
         wakeGesture = WakeGesture(rawValue: d.string(forKey: "wakeGesture") ?? "") ?? .default
+        holdToTalk = d.object(forKey: "holdToTalk") as? Bool ?? false
         baseURL = d.string(forKey: "baseURL") ?? BrainLaunch.defaultBaseURL
         model = d.string(forKey: "model") ?? BrainLaunch.fallbackModel
         driveConsent = d.bool(forKey: "driveConsent")
