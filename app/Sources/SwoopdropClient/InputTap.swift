@@ -10,6 +10,10 @@ public final class UserInputTap {
     public var onDecision: ((InputArbiter.Decision, ObservedInput) -> Void)?
     /// Every Esc the user presses (not ours): stops speech and clears ink.
     public var onEscape: (() -> Void)?
+    /// Modifier keys changed (a flagsChanged event the user made, not ours).
+    public var onFlagsChanged: ((ModifierSnapshot, Double) -> Void)?
+    /// A key press, click or scroll the user made: not part of a modifier tap.
+    public var onOtherInput: (() -> Void)?
     /// Whether commands are in flight (user input interrupts only then).
     public var agentBusy: () -> Bool = { false }
     public private(set) var arbiter = InputArbiter()
@@ -74,6 +78,16 @@ public final class UserInputTap {
             if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
                 if let t = me.tap { CGEvent.tapEnable(tap: t, enable: true) }
             } else if let o = UserInputTap.observe(type, event, time: me.clock.now()) {
+                if !o.isOurs {
+                    switch type {
+                    case .flagsChanged:
+                        me.onFlagsChanged?(ModifierSnapshot(event.flags), o.time)
+                    case .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel:
+                        me.onOtherInput?()
+                    default:
+                        break
+                    }
+                }
                 me.handle(o)
             }
             return Unmanaged.passUnretained(event)
@@ -96,5 +110,13 @@ public final class UserInputTap {
         if let s = source { CFRunLoopRemoveSource(CFRunLoopGetMain(), s, .commonModes) }
         tap = nil
         source = nil
+    }
+}
+
+extension ModifierSnapshot {
+    init(_ f: CGEventFlags) {
+        self.init(control: f.contains(.maskControl), option: f.contains(.maskAlternate),
+                  shift: f.contains(.maskShift), command: f.contains(.maskCommand),
+                  function: f.contains(.maskSecondaryFn))
     }
 }

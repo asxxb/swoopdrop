@@ -146,6 +146,20 @@ final class AppState: ObservableObject {
     @Published var demoMode: Bool { didSet { defaults.set(demoMode, forKey: "demoMode") } }
     @Published var useAgy: Bool { didSet { defaults.set(useAgy, forKey: "useAgy") } }
     @Published var useOpencode: Bool { didSet { defaults.set(useOpencode, forKey: "useOpencode") } }
+    @Published var wakeGesture: WakeGesture {
+        didSet {
+            defaults.set(wakeGesture.rawValue, forKey: "wakeGesture")
+            wakeGestureChanged?()
+        }
+    }
+    /// Set by the app delegate: restarts the activation tap when the setting changes.
+    var wakeGestureChanged: (() -> Void)?
+    /// Why the double-tap gesture isn't working (for example Accessibility not granted).
+    @Published var wakeGestureNote: String?
+    // Hands-free listening (started by the wake gesture): ends by itself after silence.
+    var silenceTimer: Timer?
+    var listenStartedAt = Date()
+    var lastPartialAt: Date?
     @Published var agyStatus: AgyStatus = .unknown
     @Published var agyQuota: [AgyQuota] = []
     var agyUsageTimer: Timer?
@@ -342,6 +356,7 @@ final class AppState: ObservableObject {
         demoMode = d.object(forKey: "demoMode") as? Bool ?? (d.string(forKey: "provider") == "Demo")
         useAgy = d.bool(forKey: "useAgy")
         useOpencode = d.bool(forKey: "useOpencode")
+        wakeGesture = WakeGesture(rawValue: d.string(forKey: "wakeGesture") ?? "") ?? .default
         baseURL = d.string(forKey: "baseURL") ?? BrainLaunch.defaultBaseURL
         model = d.string(forKey: "model") ?? BrainLaunch.fallbackModel
         driveConsent = d.bool(forKey: "driveConsent")
@@ -827,7 +842,7 @@ final class AppState: ObservableObject {
 
     /// Push to talk: hold ⌃Space. Uses macOS on-device speech recognition;
     /// streams partials locally and sends only the final transcript on release.
-    func startListening() {
+    func startListening(handsFree: Bool = false) {
         session?.stopSpeaking()  // the talk shortcut silences Swoopdrop at once
         guard !listening else { return }
         guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
@@ -865,7 +880,10 @@ final class AppState: ObservableObject {
         if session == nil || status != .connected { connect() }
         session?.resumeInput()
         speechRecognizer.onLevel = { [weak self] lv in self?.overlay.model.setMicLevel(lv) }
-        speechRecognizer.onPartial = { [weak self] partial in self?.overlay.model.transcript(partial) }
+        speechRecognizer.onPartial = { [weak self] partial in
+            self?.overlay.model.transcript(partial)
+            if !partial.trimmingCharacters(in: .whitespaces).isEmpty { self?.lastPartialAt = Date() }
+        }
         speechRecognizer.onError = { [weak self] msg in
             guard let self, self.listening else { return }
             self.listening = false
@@ -883,6 +901,7 @@ final class AppState: ObservableObject {
         do {
             try speechRecognizer.start(language: voiceLanguage)
             listening = true
+            if handsFree { beginSilenceWatch() }
             session?.microphoneOpen = true
             overlay.model.set(state: .listening)
         } catch {
@@ -893,6 +912,7 @@ final class AppState: ObservableObject {
 
     func stopListening() {
         guard listening else { return }
+        endSilenceWatch()
         let pointer = readPointer()
         let pt = ClientState.Point(x: Double(pointer.x).rounded(), y: Double(pointer.y).rounded())
         listening = false
@@ -917,6 +937,31 @@ final class AppState: ObservableObject {
                 if self.status != .connecting { self.connect() }
             }
         }
+    }
+
+    /// After a double-tap there is no key to release: stop when the transcript has been
+    /// still for 1.2 s, when nothing was said for 8 s, or at 60 s.
+    func beginSilenceWatch() {
+        silenceTimer?.invalidate()
+        listenStartedAt = Date()
+        lastPartialAt = nil
+        silenceTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            guard self.listening else { self.endSilenceWatch(); return }
+            let now = Date()
+            let quiet = self.lastPartialAt.map { now.timeIntervalSince($0) > 1.2 }
+            let nothingSaid = self.lastPartialAt == nil && now.timeIntervalSince(self.listenStartedAt) > 8
+            let tooLong = now.timeIntervalSince(self.listenStartedAt) > 60
+            if quiet == true || nothingSaid || tooLong {
+                self.endSilenceWatch()
+                self.stopListening()
+            }
+        }
+    }
+
+    func endSilenceWatch() {
+        silenceTimer?.invalidate()
+        silenceTimer = nil
     }
 
     // MARK: - Companion: microphone, answer, memory

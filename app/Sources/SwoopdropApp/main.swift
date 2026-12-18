@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let popover = NSPopover()
     var windows: [String: NSWindow] = [:]
     var hotkey: Hotkey?
+    var activationTap: ActivationTap?
     var stopHotkey: Hotkey?
     var openHotkey: Hotkey?
     /// The command box as a floating window, when the menu-bar icon cannot hold the popover.
@@ -86,6 +87,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         state.runOnboarding = { [weak self] in self?.rerunOnboarding() }
         state.shortcutsChanged = { [weak self] in self?.registerShortcuts() }
         registerShortcuts()
+        state.wakeGestureChanged = { [weak self] in self?.applyWakeGesture() }
+        applyWakeGesture()
         state.speechPermission.refreshAndLog(context: "launch", sink: state.speechLogSink)
         if !state.onboarded { show("onboarding") } else { state.connect() }
     }
@@ -161,6 +164,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     /// Talk (hold), open the command box, and the optional extra stop
     /// shortcut, from Settings. Esc twice is separate (the input tap) and always on.
+    func applyWakeGesture() {
+        guard let modifier = state.wakeGesture.modifier else {
+            activationTap?.stop()
+            activationTap = nil
+            state.wakeGestureNote = nil
+            return
+        }
+        let tap = activationTap ?? ActivationTap(modifier: modifier)
+        tap.modifier = modifier
+        tap.onDoubleTap = { [weak self] in
+            guard let s = self?.state else { return }
+            if s.listening { s.stopListening() } else { s.startListening(handsFree: true) }
+        }
+        activationTap = tap
+        state.wakeGestureNote = tap.start() ? nil : tap.error
+    }
+
     func registerShortcuts() {
         hotkey = nil
         stopHotkey = nil
