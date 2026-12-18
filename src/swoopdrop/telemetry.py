@@ -18,6 +18,43 @@ from typing import Any
 from .clock import SessionClock
 
 
+MAX_RUN_FILES = 30
+MAX_RUN_BYTES = 50 * 1024 * 1024
+
+
+def prune_runs(runs_dir: str | Path, keep: Path | None = None,
+               max_files: int = MAX_RUN_FILES, max_bytes: int = MAX_RUN_BYTES) -> int:
+    """Delete the oldest *.jsonl run logs until at most `max_files` files and `max_bytes`
+    bytes remain. Never touches `keep` (this session's file) or anything that is not a
+    plain .jsonl file. Returns how many files were deleted."""
+    d = Path(runs_dir)
+    try:
+        files = [p for p in d.glob("*.jsonl") if p.is_file() and not p.is_symlink() and p != keep]
+        files.sort(key=lambda p: p.stat().st_mtime)  # oldest first
+    except OSError:
+        return 0
+    sizes = {}
+    for p in files:
+        try:
+            sizes[p] = p.stat().st_size
+        except OSError:
+            sizes[p] = 0
+    total = sum(sizes.values()) + (keep.stat().st_size if keep is not None and keep.exists() else 0)
+    count = len(files) + (1 if keep is not None else 0)
+    removed = 0
+    for p in files:
+        if count <= max_files and total <= max_bytes:
+            break
+        try:
+            p.unlink()
+        except OSError:
+            continue
+        total -= sizes[p]
+        count -= 1
+        removed += 1
+    return removed
+
+
 class Telemetry:
     def __init__(self, runs_dir: str | Path, clock: SessionClock, session_id: str | None = None, enabled: bool = True):
         self.clock = clock
@@ -33,6 +70,7 @@ class Telemetry:
             self.path = d / f"{self.session_id}.jsonl"
             fd = os.open(self.path, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
             self._fh = os.fdopen(fd, "a", encoding="utf-8")
+            prune_runs(d, keep=self.path)
 
     def event(self, type_: str, **fields: Any) -> None:
         if not self._fh:

@@ -320,12 +320,16 @@ class Brain:
             self._log("decision_error", questions=[q.name for q in questions], error=str(exc)[:300])
             return None
         ms = (time.perf_counter() - t0) * 1000
-        self._log(
-            "decision",
-            backend=getattr(self.decider, "name", ""),
-            ms=round(ms, 1),
-            answers=[{k: v for k, v in a.__dict__.items() if v is not None} for a in answers],
+        quiet = all(q.name == "needs_replan" for q in questions) and all(
+            (a.probability or 0) < 0.5 for a in answers
         )
+        if not quiet:  # a low needs_replan answer says nothing: skip it so useful lines stay readable
+            self._log(
+                "decision",
+                backend=getattr(self.decider, "name", ""),
+                ms=round(ms, 1),
+                answers=[{k: v for k, v in a.__dict__.items() if v is not None} for a in answers],
+            )
         return answers
 
     # --------------------------------------------------------------- grounding

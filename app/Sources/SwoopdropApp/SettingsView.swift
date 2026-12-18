@@ -28,6 +28,7 @@ struct SettingsView: View {
     @StateObject var perms = PermissionsModel()
     @State var settingsWindow: NSWindow?
     @State var privacyVisible = false
+    @State var runLogsDeleted: Int?
 
     init(state: AppState) {
         self.state = state
@@ -397,6 +398,18 @@ struct SettingsView: View {
             Section(header: FormHeader("What the model sees")) {
                 Toggle("Let the model see Swoopdrop", isOn: $state.letModelSeeSwoopdrop)
                 Text("Off: the buddy, pills and popover are hidden from screen capture.").font(T.callout).foregroundStyle(P.ink2)
+            }
+            Section(header: FormHeader("Debugging")) {
+                Toggle("Keep run logs for debugging", isOn: $state.keepRunLogs)
+                Text("Saves what the brain does each turn (your request, the commands it ran and timings) in a file on this Mac. Nothing is sent anywhere. Only the newest 30 files are kept. Applies the next time the brain starts.")
+                    .font(T.callout).foregroundStyle(P.ink2)
+                HStack(spacing: 10) {
+                    Button("Delete all run logs") { runLogsDeleted = state.deleteRunLogs() }
+                    if let n = runLogsDeleted {
+                        Text(n == 0 ? "Nothing to delete." : "Deleted \(n) file\(n == 1 ? "" : "s").")
+                            .font(T.callout).foregroundStyle(P.ink2)
+                    }
+                }
             }
             memorySection
             Section(header: FormHeader("Permissions")) {

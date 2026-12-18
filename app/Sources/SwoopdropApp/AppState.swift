@@ -156,6 +156,12 @@ final class AppState: ObservableObject {
     var wakeGestureChanged: (() -> Void)?
     /// Why the double-tap gesture isn't working (for example Accessibility not granted).
     @Published var wakeGestureNote: String?
+    @Published var keepRunLogs: Bool {
+        didSet {
+            defaults.set(keepRunLogs, forKey: "keepRunLogs")
+            brainSettingsChanged()  // the brain reads --runs-dir when it starts
+        }
+    }
     @Published var holdToTalk: Bool {
         didSet {
             defaults.set(holdToTalk, forKey: "holdToTalk")
@@ -363,6 +369,7 @@ final class AppState: ObservableObject {
         useAgy = d.bool(forKey: "useAgy")
         useOpencode = d.bool(forKey: "useOpencode")
         wakeGesture = WakeGesture(rawValue: d.string(forKey: "wakeGesture") ?? "") ?? .default
+        keepRunLogs = d.object(forKey: "keepRunLogs") as? Bool ?? true
         holdToTalk = d.object(forKey: "holdToTalk") as? Bool ?? false
         baseURL = d.string(forKey: "baseURL") ?? BrainLaunch.defaultBaseURL
         model = d.string(forKey: "model") ?? BrainLaunch.fallbackModel
@@ -415,14 +422,34 @@ final class AppState: ObservableObject {
 
     /// Voice, decider, and run-log flags for the brain we start (a brain someone else runs keeps its own).
     var brainArguments: [String] {
-        BrainLaunch.Voice(language: voiceLanguage).serveArguments
+        var args = BrainLaunch.Voice(language: voiceLanguage).serveArguments
             + BrainLaunch.deciderArguments(agy: useAgy, opencode: useOpencode)
-            + ["--runs-dir", AppState.runsDirectory.path]
+        if keepRunLogs { args += ["--runs-dir", AppState.runsDirectory.path] }
+        return args
     }
 
     static var runsDirectory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Swoopdrop/runs", isDirectory: true)
+    }
+
+    /// Deletes every run log. The brain keeps its current file open, so it restarts
+    /// (when logging is on) and opens a new one. Returns how many files were removed.
+    @discardableResult
+    func deleteRunLogs() -> Int {
+        let fm = FileManager.default
+        let files = (try? fm.contentsOfDirectory(at: AppState.runsDirectory, includingPropertiesForKeys: nil)) ?? []
+        var removed = 0
+        for f in files where f.pathExtension == "jsonl" {
+            if (try? fm.removeItem(at: f)) != nil { removed += 1 }
+        }
+        if keepRunLogs, brain.running {
+            DispatchQueue.global().async { [self] in
+                brain.stop()
+                DispatchQueue.main.async { self.connect() }
+            }
+        }
+        return removed
     }
 
     // MARK: - What leaves the Mac
