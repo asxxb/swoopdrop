@@ -158,15 +158,36 @@ struct PopoverView: View {
     /// shortcut that already existed), plus the instant commands.
     var talkHint: some View {
         HStack(spacing: 6) {
-            Text("Hold").font(T.caption).foregroundStyle(P.ink2)
-            Keycap(text: state.companion.talk.display)
-            Text("to talk from any app").font(T.caption).foregroundStyle(P.ink2)
+            if state.wakeGesture != .off {
+                Text("Double-tap").font(T.caption).foregroundStyle(P.ink2)
+                Keycap(text: state.wakeGesture == .doubleOption ? "⌥" : "⌃")
+                Text("to talk").font(T.caption).foregroundStyle(P.ink2)
+                if state.holdToTalk {
+                    Text("or hold").font(T.caption).foregroundStyle(P.ink2)
+                    Keycap(text: state.companion.talk.display)
+                }
+            } else if state.holdToTalk {
+                Text("Hold").font(T.caption).foregroundStyle(P.ink2)
+                Keycap(text: state.companion.talk.display)
+                Text("to talk from any app").font(T.caption).foregroundStyle(P.ink2)
+            } else {
+                Button("Turn on a way to talk") { openSettings() }.buttonStyle(LinkButton())
+            }
             Spacer(minLength: 4)
             Text("Instant: \u{201C}scroll down\u{201D}").font(T.caption).foregroundStyle(P.ink3).lineLimit(1)
                 .help("Instant commands need no model: " + Swoopdrop.instantExamples.joined(separator: ", "))
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Talk shortcut: hold \(state.companion.talk.words), from any app")
+        .accessibilityLabel(talkHintLabel)
+    }
+
+    var talkHintLabel: String {
+        var parts: [String] = []
+        if state.wakeGesture != .off {
+            parts.append("double-tap \(state.wakeGesture == .doubleOption ? "option" : "control") to talk")
+        }
+        if state.holdToTalk { parts.append("hold \(state.companion.talk.words) to talk") }
+        return parts.isEmpty ? "No way to talk is turned on. Open Settings." : "Talk: " + parts.joined(separator: ", or ")
     }
 
     /// Under the talk hint: the shortcut was changed for this Mac, or the
