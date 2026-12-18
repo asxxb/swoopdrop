@@ -290,6 +290,15 @@ def cmd_doctor(args) -> int:
         status = f"found in ${src}" if src else "missing (" + " | ".join(cfg.key_envs.get(vendor, [])) + ")"
         print(f"  {vendor:<18} {status}")
     print(f"\nConfigured: provider={cfg.provider} decider={cfg.decider}")
+    from .cli_checks import check_agy, check_opencode
+
+    cli_fixes: list[str] = []
+    print("\nCLI providers:")
+    for label, check in (("agy", check_agy), ("opencode", check_opencode)):
+        status, fix = check()
+        print(f"  {label:<10} {status}")
+        if fix:
+            cli_fixes.append(f"{label}: {fix}")
     selection = app_selection()
     for line in selected_key_report(cfg, *selection):
         print(line)
@@ -305,6 +314,7 @@ def cmd_doctor(args) -> int:
     print(f"Voice (speech-to-text): {voice_line}")
     keys = {v for v in KEY_ENV_FOR if cfg.api_key(v)}
     fixes = doctor_fixes(perms, keys, cfg, _host_app())
+    fixes.extend(cli_fixes)
     if voice_fix:
         fixes.append(voice_fix)
     for note in doctor_notes(cfg):

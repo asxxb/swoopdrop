@@ -25,6 +25,8 @@ Register it:
 
 - `src/swoopdrop/providers/__init__.py`: add it to `VENDORS`.
 - `src/swoopdrop/cli.py`: add it to `_key_vendor` (if it needs no API key) and to `APP_PROVIDERS`.
+- Add a health check to `src/swoopdrop/cli_checks.py` (`check_<name>()` returning `(status, fix or None)`)
+  and list it in `cmd_doctor`. It must not send a model request. Run `swoopdrop doctor` to see it.
 
 ## 2. Swift: the app
 
