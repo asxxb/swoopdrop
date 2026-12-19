@@ -258,6 +258,7 @@ public final class ClientSession {
         connection.connect()
         overlay?.model.onStop = { [weak self] in self?.userStop() }
         overlay?.model.onConfirm = { [weak self] id, ok in
+            if id.hasPrefix("heard:") { self?.onLocalConfirm?(id, ok); return }
             self?.send(EventType.confirmReply, ConfirmReply(confirmID: id, approved: ok))
         }
         overlay?.drawing.store.onEvent = { [weak self] e in
@@ -488,6 +489,9 @@ public final class ClientSession {
     /// Push-to-talk transcript transcribed on-device: carries the pointer at
     /// key release so spoken instant commands ("click") land where pointed,
     /// while sending no audio over the socket.
+    /// Answers to confirm pills the app itself raised (ids starting "heard:"); never sent to the brain.
+    public var onLocalConfirm: ((String, Bool) -> Void)?
+
     public func sendSpokenText(_ text: String, pointer: CGPoint? = nil) {
         let p = pointer ?? readPointer()
         let pt = ClientState.Point(x: Double(p.x).rounded(), y: Double(p.y).rounded())

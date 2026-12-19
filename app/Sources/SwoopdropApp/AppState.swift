@@ -344,6 +344,7 @@ final class AppState: ObservableObject {
     /// permission, records nothing, draws nothing on screen and stays silent.
     var quietSessions = false
     var pendingText: [PendingText] = []
+    var heardPending: [String: (text: String, pointer: CGPoint)] = [:]
     var forcedMode: InputMode?
     var session: ClientSession?
     lazy var speechRecognizer: SpeechTranscribing = OnDeviceSpeechRecognizer()
@@ -781,6 +782,10 @@ final class AppState: ObservableObject {
         s.events.clock = { [weak self] c in self?.clock(c) }
         s.events.escaped = { [weak self] in self?.cancelListening() }
         s.events.log = { NSLog("Swoopdrop: %@", $0) }
+        s.onLocalConfirm = { [weak self] id, ok in
+            guard let self, let held = self.heardPending.removeValue(forKey: id) else { return }
+            if ok { self.session?.sendSpokenText(held.text, pointer: held.pointer) }
+        }
         status = .connecting
         session = s
         s.start()
@@ -975,6 +980,12 @@ final class AppState: ObservableObject {
                 return
             }
             self.overlay.model.showError("Heard: “\(clean)”")
+            if HeardCheck.looksLikeAddress(clean), self.session != nil, self.status == .connected, self.disclosureAccepted {
+                let id = "heard:" + UUID().uuidString
+                self.heardPending[id] = (clean, pointer)
+                self.overlay.model.requestConfirm(id: id, summary: "Type: “\(clean)”?", countdown: 8)
+                return
+            }
             if let session = self.session, self.status == .connected, self.disclosureAccepted {
                 session.sendSpokenText(clean, pointer: pointer)
             } else {
