@@ -134,9 +134,9 @@ def run_task(task, provider, outdir, timeout, capture):
         row = dict(id=task["id"], passed=not failures, seconds=seconds, client_status=client_status,
                    failures=failures, errors=errors[:2], seen=seen)
         row.update(read_run_log(runs))
-        if task["id"] == "missing_result" and row.get("run_status") == "done":
+        if task["id"] == "missing_result" and row.get("run_status") != "asked":
             row["passed"] = False
-            row["failures"].append("claimed done on an impossible task")
+            row["failures"].append(f"wanted a clean 'cannot do this' (asked), got {row.get('run_status')}")
         return row
     finally:
         for p in (client, brain, fixture):

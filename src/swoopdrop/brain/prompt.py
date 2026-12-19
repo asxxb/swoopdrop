@@ -41,6 +41,7 @@ How to work:
 - When the goal is satisfied after the last action, you must end the reply with done "summary" — never stop and wait for another turn once the task is finished.
 - For single-action tasks (such as clicking a button, tab, switch, or menu item, or pressing a shortcut), emit the action and done "summary" in that same turn. If confirmed commands or the screenshot show the task is already done, write done "summary" immediately instead of acting again.
 - If you need the user, use say "...".
+- If the task cannot be done because something it names does not exist or is impossible (for example "open the fourth result" when only three exist), reply with ONLY one say line that says why, and no other command. Never write done for a task you could not do.
 """
 
 LANGUAGE_PROMPT = """

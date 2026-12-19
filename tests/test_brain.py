@@ -603,3 +603,10 @@ def test_form_filling_task_gets_higher_turn_limit():
     plain_brain, _, _, _ = make(turns, max_turns=6)
     plain_res = asyncio.run(plain_brain.run("do seven unrelated clicks"))
     assert plain_res.status == "max_turns" and plain_res.turns == 6
+
+
+def test_prompt_tells_the_model_to_say_why_instead_of_claiming_done():
+    from swoopdrop.brain.prompt import system_prompt
+
+    p = system_prompt(platform="macos", app_client=True)
+    assert "Never write done for a task you could not do" in p
