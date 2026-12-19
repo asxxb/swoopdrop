@@ -979,7 +979,6 @@ final class AppState: ObservableObject {
                 self.overlay.model.showError("No speech heard")
                 return
             }
-            self.overlay.model.showError("Heard: “\(clean)”")
             if HeardCheck.looksLikeAddress(clean), self.session != nil, self.status == .connected, self.disclosureAccepted {
                 let id = "heard:" + UUID().uuidString
                 self.heardPending[id] = (clean, pointer)
