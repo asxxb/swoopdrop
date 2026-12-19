@@ -254,6 +254,7 @@ def build_context(
     elements: list[str] | None = None,
     elements_truncated: bool = False,
     guide: bool = False,
+    ledger_text: str = "",
 ) -> str:
     d = frame.display
     grid = space == "norm1000"
@@ -283,6 +284,8 @@ def build_context(
         lines.extend(elements)
     lines.append(f"Held modifiers: {held}")
     lines.append("Confirmed commands: " + ("; ".join(confirmed[-12:]) if confirmed else "none"))
+    if ledger_text:
+        lines.append(ledger_text)
     if feedback:
         lines.append("Feedback: " + " | ".join(feedback[-6:]))
     for h in hints or []:

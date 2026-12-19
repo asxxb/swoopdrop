@@ -46,6 +46,7 @@ from ..telemetry import Telemetry
 from ..types import Frame
 from ..elements import ACTIONABLE
 from ..platforms import resolve_platform
+from .ledger import Ledger
 from .prompt import build_context, system_prompt
 
 DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
@@ -250,6 +251,8 @@ class Brain:
         self.ax_chain = ax_chain
         self.user_idle = user_idle
         self.confirmed: list[str] = []
+        self.ledger = Ledger()
+        self._turn_num = 0
         self.feedback: list[str] = []
         self.transcript: list[str] = []
         self.hints: list[str] = []
@@ -552,6 +555,7 @@ class Brain:
         cmd = self._snap(cmd)
         if cmd.verb == "note":
             self.tasks.note(cmd.args["text"])
+            self.ledger.note(cmd.args["text"])
         elif cmd.verb == "task":
             self._task_cmd(cmd)
         elif cmd.verb == "say":
@@ -580,6 +584,7 @@ class Brain:
                 self.draw_budget.release(cmd)
             timing.dispatched_t = self.clock.now()
             self.confirmed.append(f"{cmd.as_written} (denied: {verdict.reason})")
+            self.ledger.add(self._turn_num, cmd.as_written, f"denied: {verdict.reason}")
             self.print(f"  DENIED {cmd.raw}: {verdict.reason}")
             self._finish_timing(timing)
             return
@@ -609,6 +614,7 @@ class Brain:
             self._last_click_sig = None
             self._click_stagnation = 0
         self.confirmed.append(f"{cmd.as_written} ({status})")
+        self.ledger.add(self._turn_num, cmd.as_written, status)
         self._report(cmd, res.events, verdict, timing)
         if cmd.verb == "open" and res.error is None:
             self._opened = cmd.args["text"]
@@ -735,6 +741,7 @@ class Brain:
             elements=table.lines(self.space) if table else None,
             elements_truncated=bool(table and table.truncated),
             guide=self.cfg.guide,
+            ledger_text=self.ledger.render(),
         )
         context = build_context(**parts)
         # Private hints (the user's memory) reach the model but never the run log.
@@ -1186,6 +1193,7 @@ class Brain:
                 self.interrupted.clear()
                 self.feedback.append("The user interrupted; re-check the screen before acting.")
             turn += 1
+            self._turn_num = turn
             early = None
             if (
                 self._turn_mutated
