@@ -381,7 +381,7 @@ final class AppState: ObservableObject {
         useAgy = d.bool(forKey: "useAgy")
         useOpencode = d.bool(forKey: "useOpencode")
         wakeGesture = WakeGesture(rawValue: d.string(forKey: "wakeGesture") ?? "") ?? .default
-        keepRunLogs = d.object(forKey: "keepRunLogs") as? Bool ?? true
+        keepRunLogs = d.object(forKey: "keepRunLogs") as? Bool ?? false
         holdToTalk = d.object(forKey: "holdToTalk") as? Bool ?? false
         baseURL = d.string(forKey: "baseURL") ?? BrainLaunch.defaultBaseURL
         model = d.string(forKey: "model") ?? BrainLaunch.fallbackModel
