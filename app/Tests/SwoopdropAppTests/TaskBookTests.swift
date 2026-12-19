@@ -86,3 +86,21 @@ private func step(_ id: String, _ line: String) -> Step {
     #expect(tasks[0].steps[0].status == .failed)
     #expect(tasks[0].steps[0].text == "Click failed")
 }
+
+
+@Test func settleGhostsStopsActiveAndQueuedRecordsOnly() {
+    let t0 = Date(timeIntervalSince1970: 100)
+    let ended = Date(timeIntervalSince1970: 160)
+    let tasks = [
+        TaskRecord(id: "a", title: "ghost", state: "active", started: t0, mode: "drive"),
+        TaskRecord(id: "q", title: "waiting", state: "queued", started: t0, mode: "drive"),
+        TaskRecord(id: "d", title: "finished", state: "done", started: t0, ended: ended, mode: "drive"),
+        TaskRecord(id: "s", title: "halted", state: "stopped", started: t0, ended: ended, mode: "drive"),
+    ]
+    let out = TaskBook.settleGhosts(tasks)
+    #expect(out.map(\.state) == ["stopped", "stopped", "done", "stopped"])
+    #expect(out[0].ended == t0 && out[1].ended == t0)
+    #expect(out[2].ended == ended && out[3].ended == ended)
+    #expect(out[0].duration == 0)
+    #expect(TaskBook.settleGhosts(out) == out)
+}

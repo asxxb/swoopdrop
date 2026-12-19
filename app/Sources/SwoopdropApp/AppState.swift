@@ -57,6 +57,17 @@ struct PendingText: Equatable, ExpressibleByStringLiteral {
 enum TaskBook {
     static func run(session: String?, task: String) -> String { "\(session ?? "")/\(task)" }
 
+    /// Settles records left `active` or `queued` when the app last quit.
+    static func settleGhosts(_ tasks: [TaskRecord]) -> [TaskRecord] {
+        tasks.map { task in
+            guard task.state == "active" || task.state == "queued" else { return task }
+            var settled = task
+            settled.state = "stopped"
+            settled.ended = settled.ended ?? settled.started
+            return settled
+        }
+    }
+
     /// Applies a task update; a task first seen gets a new record (fresh
     /// UUID, start time and mode) even when an older run had the same task id.
     static func update(_ t: TaskUpdated, session: String?, mode: String, in tasks: inout [TaskRecord], now: Date = Date()) {
@@ -395,7 +406,7 @@ final class AppState: ObservableObject {
         voiceName = d.string(forKey: "voiceName") ?? ""
         voiceRate = d.object(forKey: "voiceRate") as? Double ?? 0.5
         pointerTolerance = PointerTolerance(rawValue: d.string(forKey: "pointerTolerance") ?? "") ?? .standard
-        tasks = HistoryStore.load()
+        tasks = TaskBook.settleGhosts(HistoryStore.load())
         consent = Disclosure.Consent.load(stored: d.stringArray(forKey: "disclosureRecipients"),
                                           legacyAccepted: d.bool(forKey: "disclosureAccepted"),
                                           legacyRecipients: { self.recipients })
