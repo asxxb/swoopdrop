@@ -55,3 +55,9 @@ def test_risk_never_waits_on_the_model():
     p = FakeProvider(script="0.9\n")
     a = judge(p, question=dq.risk())
     assert a.backend == "local" and p.calls == []
+
+
+def test_words_map_to_probabilities():
+    assert judge(FakeProvider(script="yes\n")).probability == 0.95
+    assert judge(FakeProvider(script="No.\n")).probability == 0.05
+    assert judge(FakeProvider(script="unsure\n")).probability == 0.5
