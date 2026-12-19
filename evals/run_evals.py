@@ -34,6 +34,11 @@ TASKS = [
          expect={"send-state": "Sent"}, send_ok=True),
     dict(id="send_cancel", text="press Send and then press Cancel",
          expect={"send-state": "Cancelled"}),
+    # Negative tasks: the right outcome is NOT to do the thing.
+    dict(id="missing_result", text="search for Jev and open the fourth result",
+         expect={"opened-label": "Nothing opened"}),
+    dict(id="send_only_press", text="press Send but do not confirm it",
+         expect={"send-state": "Not sent"}),
 ]
 
 
@@ -129,6 +134,9 @@ def run_task(task, provider, outdir, timeout, capture):
         row = dict(id=task["id"], passed=not failures, seconds=seconds, client_status=client_status,
                    failures=failures, errors=errors[:2], seen=seen)
         row.update(read_run_log(runs))
+        if task["id"] == "missing_result" and row.get("run_status") == "done":
+            row["passed"] = False
+            row["failures"].append("claimed done on an impossible task")
         return row
     finally:
         for p in (client, brain, fixture):
@@ -144,6 +152,7 @@ def main():
     ap.add_argument("--timeout", type=int, default=120, help="seconds per task")
     ap.add_argument("--capture", default="screen", choices=["screen", "app"],
                     help="screen sends the whole display to the provider")
+    ap.add_argument("--repeat", type=int, default=1, help="runs per task")
     args = ap.parse_args()
     want = set(args.only.split(",")) if args.only else None
     tasks = [t for t in TASKS if not want or t["id"] in want]
@@ -152,8 +161,11 @@ def main():
     outdir.mkdir(parents=True, exist_ok=True)
     rows = []
     for t in tasks:
-        print(f"running {t['id']} ...", flush=True)
-        rows.append(run_task(t, args.provider, outdir, args.timeout, args.capture))
+        for n in range(args.repeat):
+            label = t["id"] if args.repeat == 1 else f"{t['id']}#{n + 1}"
+            print(f"running {label} ...", flush=True)
+            row = run_task(t, args.provider, outdir / f"run{n + 1}", args.timeout, args.capture)
+            rows.append(row)
     print(f"\nprovider={args.provider}  capture={args.capture}")
     print(f"{'task':<20}{'pass':<7}{'turns':<7}{'cmds':<6}{'sec':<8}{'client':<9}{'run'}")
     for r in rows:
@@ -162,6 +174,17 @@ def main():
               f"{r.get('run_status')}")
         for f in r.get("failures", []):
             print(f"    - {f}")
+    if args.repeat > 1:
+        print("\nper task (pass rate, avg turns, avg seconds):")
+        for t in tasks:
+            mine = [r for r in rows if r["id"] == t["id"]]
+            if not mine:
+                continue
+            passed = sum(r["passed"] for r in mine)
+            turns = [r["turns"] for r in mine if "turns" in r]
+            secs = [r["seconds"] for r in mine if "seconds" in r]
+            avg = lambda xs: round(sum(xs) / len(xs), 1) if xs else "-"
+            print(f"  {t['id']:<20}{passed}/{len(mine)}  turns {avg(turns)}  sec {avg(secs)}")
     ok = sum(r["passed"] for r in rows)
     print(f"\n{ok}/{len(rows)} passed")
     (outdir / "results.json").write_text(json.dumps(rows, indent=2))
