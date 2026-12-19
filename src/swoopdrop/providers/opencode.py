@@ -41,6 +41,38 @@ def clean(text: str) -> str:
     return "\n".join(lines).strip()
 
 
+def endpoint_down(text: str) -> bool:
+    """True when opencode reports that its endpoint is unavailable."""
+    return "endpoint is unavailable" in text.lower()
+
+
+class EndpointDown(Exception):
+    """opencode printed that its endpoint is unavailable."""
+
+
+async def collect(proc: asyncio.subprocess.Process, timeout: float) -> tuple[bytes, bytes]:
+    """Read stdout and stderr to the end while the process runs; raises asyncio.TimeoutError."""
+    out_buf: list[bytes] = []
+    err_buf: list[bytes] = []
+
+    async def pump(stream, buf):
+        seen = ""
+        while True:
+            chunk = await stream.read(4096)
+            if not chunk:
+                return
+            buf.append(chunk)
+            seen = (seen + chunk.decode(errors="replace"))[-400:]
+            if endpoint_down(seen):
+                raise EndpointDown()
+
+    await asyncio.wait_for(
+        asyncio.gather(pump(proc.stdout, out_buf), pump(proc.stderr, err_buf), proc.wait()),
+        timeout=timeout,
+    )
+    return b"".join(out_buf), b"".join(err_buf)
+
+
 class OpenCodeProvider:
     supports_images = True
     supports_audio_in = False
@@ -81,10 +113,13 @@ class OpenCodeProvider:
                 stderr=asyncio.subprocess.PIPE,
             )
             try:
-                out, err = await asyncio.wait_for(proc.communicate(), timeout=90)
+                out, err = await collect(proc, 90)
             except asyncio.TimeoutError:
                 proc.kill()
                 raise ProviderError("opencode timed out")
+            except EndpointDown:
+                proc.kill()
+                raise ProviderError("OpenCode's free endpoint is unavailable right now. Try again later or switch provider.")
         if proc.returncode != 0:
             msg = redact(err.decode(errors="replace") + out.decode(errors="replace"))
             low = msg.lower()
