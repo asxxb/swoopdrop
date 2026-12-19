@@ -6,7 +6,7 @@ public enum HeardCheck {
     public static func looksLikeAddress(_ text: String) -> Bool {
         let t = text.lowercased()
         if t.contains("@") { return true }
-        let markers = ["gmail", "outlook", "yahoo", "hotmail", "icloud", "dot com", "dot org", "dot net"]
-        return markers.contains { t.contains($0) }
+        let pattern = #"(gmail|outlook|yahoo|hotmail|icloud)\s*(\.|dot)\s*com|\bdot\s+(com|org|net)\b|\b[a-z0-9-]+\.(com|org|net)\b"#
+        return t.range(of: pattern, options: .regularExpression) != nil
     }
 }

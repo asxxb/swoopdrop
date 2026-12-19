@@ -11,4 +11,6 @@ import Testing
     #expect(!HeardCheck.looksLikeAddress("open the second result"))
     #expect(!HeardCheck.looksLikeAddress("search for invoices"))
     #expect(!HeardCheck.looksLikeAddress(""))
+    #expect(!HeardCheck.looksLikeAddress("open Gmail and start a new message"))
+    #expect(!HeardCheck.looksLikeAddress("check my Outlook calendar"))
 }
