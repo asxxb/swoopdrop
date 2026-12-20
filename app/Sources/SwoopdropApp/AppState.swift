@@ -167,6 +167,16 @@ final class AppState: ObservableObject {
     var wakeGestureChanged: (() -> Void)?
     /// Why the double-tap gesture isn't working (for example Accessibility not granted).
     @Published var wakeGestureNote: String?
+    /// Opt-in "Hey Soup" wake word. Off by default; needs the always-on microphone.
+    @Published var wakeWord: Bool {
+        didSet {
+            defaults.set(wakeWord, forKey: "wakeWord")
+            applyWakeWord()
+        }
+    }
+    /// Why the wake word isn't listening (for example a permission is missing).
+    @Published var wakeWordNote: String?
+    var wakeListener: WakeListener?
     @Published var keepRunLogs: Bool {
         didSet {
             defaults.set(keepRunLogs, forKey: "keepRunLogs")
@@ -383,6 +393,7 @@ final class AppState: ObservableObject {
         wakeGesture = WakeGesture(rawValue: d.string(forKey: "wakeGesture") ?? "") ?? .default
         keepRunLogs = d.object(forKey: "keepRunLogs") as? Bool ?? false
         holdToTalk = d.object(forKey: "holdToTalk") as? Bool ?? false
+        wakeWord = d.object(forKey: "wakeWord") as? Bool ?? false
         baseURL = d.string(forKey: "baseURL") ?? BrainLaunch.defaultBaseURL
         model = d.string(forKey: "model") ?? BrainLaunch.fallbackModel
         driveConsent = d.bool(forKey: "driveConsent")
@@ -886,14 +897,57 @@ final class AppState: ObservableObject {
         let rec = speechRecognizer
         Task { @MainActor [weak self] in
             _ = await rec.stop()
+            if let self, !self.listening { self.wakeListener?.resume() }
             self?.overlay.model.clearTranscript()
         }
     }
 
     /// Push to talk: hold ⌃Space. Uses macOS on-device speech recognition;
     /// streams partials locally and sends only the final transcript on release.
+    /// Starts or stops the wake-word listener to match the setting and what macOS has allowed.
+    /// It never asks for a permission itself: it only runs when both are already granted.
+    func applyWakeWord() {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.wakeListener?.stop()
+            self.wakeListener = nil
+            self.wakeWordNote = nil
+            guard self.wakeWord else { return }
+            guard self.disclosureAccepted else {
+                self.wakeWordNote = "Accept the privacy notice first, then turn this off and on again."
+                return
+            }
+            guard SFSpeechRecognizer.authorizationStatus() == .authorized,
+                  AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+                self.wakeWordNote = "Needs Microphone and Speech Recognition access. Grant both, then turn this off and on again."
+                return
+            }
+            let recognizer = OnDeviceSpeechRecognizer()
+            recognizer.deviceID = self.chosenMicrophone
+            let listener = WakeListener(recognizer: recognizer)
+            listener.language = self.voiceLanguage
+            listener.onWake = { [weak self, weak listener] in
+                guard let self, let listener else { return }
+                self.startListening(handsFree: true)
+                if !self.listening { listener.resume() }
+            }
+            listener.onUnavailable = { [weak self] msg in self?.wakeWordNote = msg }
+            self.wakeListener = listener
+            listener.start()
+        }
+    }
+
     func startListening(handsFree: Bool = false) {
         session?.stopSpeaking()  // the talk shortcut silences Swoopdrop at once
+        if let wake = wakeListener, wake.state == .waiting {
+            // Never run two recognizers on the microphone: release the wake listener first.
+            Task { @MainActor [weak self] in
+                await wake.pause()
+                self?.startListening(handsFree: handsFree)
+                if let self, !self.listening { wake.resume() }
+            }
+            return
+        }
         guard !listening else { return }
         guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
         let authStatus = speechPermission.refreshAndLog(context: "push-to-talk", sink: speechLogSink)
@@ -942,6 +996,7 @@ final class AppState: ObservableObject {
             self.overlay.model.clearTranscript()
             Task { @MainActor in
                 _ = await self.speechRecognizer.stop()
+                if !self.listening { self.wakeListener?.resume() }
                 self.overlay.model.clearTranscript()
                 self.overlay.model.showError(msg)
             }
@@ -972,6 +1027,7 @@ final class AppState: ObservableObject {
         overlay.model.expireTranscript(within: 1.0)
         Task { @MainActor [weak self] in
             guard let self else { return }
+            defer { if !self.listening { self.wakeListener?.resume() } }
             let transcript = await self.speechRecognizer.stop()
             self.overlay.model.clearTranscript()
             let clean = transcript.trimmingCharacters(in: .whitespacesAndNewlines)

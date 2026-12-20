@@ -539,6 +539,20 @@ struct SettingsView: View {
                 Text("Double-tap, say what you want, then stop talking: Swoopdrop listens until you pause. The microphone opens only after the double-tap. Needs Accessibility or Input Monitoring so macOS lets Swoopdrop see the key presses. It only watches for the double-tap and never records typing.")
                     .font(T.callout).foregroundStyle(P.ink2)
             }
+            Section(header: FormHeader("Wake word")) {
+                Toggle(isOn: $state.wakeWord) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Say “Hey Soup” to talk")
+                        Text("Off by default. Also answers to “Hey Swoopdrop”.")
+                            .font(T.callout).foregroundStyle(P.ink2)
+                    }
+                }
+                if let note = state.wakeWordNote {
+                    Text(note).font(T.callout).foregroundStyle(P.cutaway)
+                }
+                Text("While this is on, the microphone is always open and macOS shows its orange microphone indicator. Speech is recognised on your Mac only. What is heard while waiting is checked for the phrase and thrown away: nothing is saved or sent. After the phrase, wait until the cursor shows it is listening, then say what you want. Uses more battery.")
+                    .font(T.callout).foregroundStyle(P.ink2)
+            }
         }
     }
 

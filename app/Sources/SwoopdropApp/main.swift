@@ -89,6 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         registerShortcuts()
         state.wakeGestureChanged = { [weak self] in self?.applyWakeGesture() }
         applyWakeGesture()
+        state.applyWakeWord()
         state.speechPermission.refreshAndLog(context: "launch", sink: state.speechLogSink)
         if !state.onboarded { show("onboarding") } else { state.connect() }
     }
