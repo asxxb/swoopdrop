@@ -542,8 +542,8 @@ struct SettingsView: View {
             Section(header: FormHeader("Wake word")) {
                 Toggle(isOn: $state.wakeWord) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Say “Hey Soup” to talk")
-                        Text("Off by default. Also answers to “Hey Swoopdrop”.")
+                        Text("Say “Swoopdrop” or “Soup” to talk")
+                        Text("Off by default. “Soup” is only heard at the start of what you say.")
                             .font(T.callout).foregroundStyle(P.ink2)
                     }
                 }
